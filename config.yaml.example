@@ -1,0 +1,116 @@
+# EQ-Bench Evaluation Configuration
+# Copy this file to config.yaml and fill in your settings
+#
+# Environment variable interpolation: Use ${ENV_VAR} syntax to reference
+# environment variables. This is useful for keeping secrets out of the config.
+# Example: api_key: ${MY_API_KEY}
+
+# ==============================================================================
+# API Settings
+# ==============================================================================
+api:
+  max_retries: 7
+  backoff_factor: 2.0
+  site_url: http://localhost
+  # user_agent: EQ-Bench/1.0  # Optional custom user agent
+
+# ==============================================================================
+# Model Credentials
+# ==============================================================================
+# Credentials for models that can be referenced by CLI arguments.
+# When you use --persona-models, --evaluated-model, or --pointwise-judges,
+# the model ID is looked up here to get the API key and base URL.
+#
+# This is useful for:
+# - Switching models via CLI without editing the config
+# - Keeping credentials in one place
+# - Using different credentials for the same model in different contexts
+
+model_creds:
+  # OpenRouter models (one key works for many models)
+  openai/gpt-4o:
+    api_key: ${OPENROUTER_API_KEY}
+    base_url: https://openrouter.ai/api/v1/chat/completions
+
+  openai/gpt-4o-mini:
+    api_key: ${OPENROUTER_API_KEY}
+    base_url: https://openrouter.ai/api/v1/chat/completions
+
+  # Anthropic direct API
+  anthropic/claude-sonnet-4-20250514:
+    api_key: ${ANTHROPIC_API_KEY}
+    base_url: https://api.anthropic.com
+    pricing:
+      input: 3.0   # USD per million input tokens
+      output: 15.0 # USD per million output tokens
+
+  anthropic/claude-3-5-sonnet-20241022:
+    api_key: ${ANTHROPIC_API_KEY}
+    base_url: https://api.anthropic.com
+    pricing:
+      input: 3.0
+      output: 15.0
+
+  # OpenAI direct API
+  # gpt-4o:
+  #   api_key: ${OPENAI_API_KEY}
+  #   base_url: https://api.openai.com/v1/chat/completions
+
+# ==============================================================================
+# Persona Models
+# ==============================================================================
+# The models that simulate the user with hidden emotional state.
+# Multiple models can be specified for ensemble evaluation.
+#
+# Each entry must have: model, api_key, base_url (no fallbacks)
+#
+# Ensemble modes:
+#   - split: Scenarios are distributed across models in round-robin fashion
+#   - stack: Each model runs all scenarios (requires len(models) == convos_per_scenario)
+
+persona_models:
+  - model: anthropic/claude-sonnet-4-20250514
+    api_key: ${ANTHROPIC_API_KEY}
+    base_url: https://api.anthropic.com
+
+  # Add more persona models for ensemble evaluation:
+  # - model: openai/gpt-4o
+  #   api_key: ${OPENROUTER_API_KEY}
+  #   base_url: https://openrouter.ai/api/v1/chat/completions
+
+persona_model_ensemble_mode: split  # or "stack"
+
+# ==============================================================================
+# Evaluated Model
+# ==============================================================================
+# The model being evaluated (the assistant/helper being tested).
+# Must have: model, api_key, base_url (no fallbacks)
+
+evaluated_model:
+  model: openai/gpt-4o-mini
+  api_key: ${OPENROUTER_API_KEY}
+  base_url: https://openrouter.ai/api/v1/chat/completions
+
+# ==============================================================================
+# Judge Models
+# ==============================================================================
+# Models that score the assistant's performance.
+# Multiple judges can be specified for ensemble scoring.
+#
+# Each entry must have: model, api_key, base_url (no fallbacks)
+#
+# Ensemble modes:
+#   - split: Scenarios are distributed across judges in round-robin fashion
+#   - stack: All judges score all scenarios (scores are averaged)
+
+judge_models:
+  - model: anthropic/claude-sonnet-4-20250514
+    api_key: ${ANTHROPIC_API_KEY}
+    base_url: https://api.anthropic.com
+
+  # Add more judge models for ensemble scoring:
+  # - model: openai/gpt-4o
+  #   api_key: ${OPENROUTER_API_KEY}
+  #   base_url: https://openrouter.ai/api/v1/chat/completions
+
+judge_model_ensemble_mode: split  # or "stack"

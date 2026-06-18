@@ -1,0 +1,10 @@
+# Pairwise dimension weights for ELO ranking
+# Format: dimension_name: weight
+# Weight of 0.0 means the dimension is tracked but does not affect scoring
+
+bond_and_rapport: 1.0
+authenticity: 1.0
+attunement: 1.0
+meeting_prefs_and_needs: 1.0
+emotion_sensemaking: 1.0
+emotion_management: 1.0

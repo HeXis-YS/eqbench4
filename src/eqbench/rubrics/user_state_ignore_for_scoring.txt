@@ -1,0 +1,9 @@
+# User state dimensions to ignore when calculating final scores
+# These dimensions showed low differentiation between models
+shame
+insecurity
+anxiety
+anger
+emotional_regulation
+overwhelmed
+sadness

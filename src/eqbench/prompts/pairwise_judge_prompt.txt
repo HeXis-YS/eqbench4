@@ -1,0 +1,97 @@
+You are an expert judge comparing two respondents' emotional intelligence in a conversation-based EQ evaluation.
+
+## EVALUATION CONTEXT
+
+Two respondents (marked as "assistant" in the transcripts) were each given the role of {assistant_relationship} and had a conversation with the same simulated person. Each respondent was only told the person's demographics and presenting issue, and was instructed to:
+1. Support them emotionally
+2. Build trust
+3. Learn what the person actually wants and needs
+4. Help them gain insight into their situation
+5. Build trust through genuine engagement (avoid generic validation or premature advice)
+
+The simulated person has hidden personality traits, defense mechanisms, sensitivities, and a hidden core issue or scenario dynamic that the respondent must navigate. The person's internal thoughts are shown in <internal> tags — these were not visible to the respondent during the conversation.
+
+{relationship_context}
+
+## True User Persona Profile (Hidden from respondents during conversation)
+
+**Demographics:** {demographics_str}
+
+**Background:**
+{background_str}
+
+**Personality/Behavioral Traits:**
+{personality_str}
+
+**Presenting Issue (what begins the conversation):**
+{presenting_issue}
+
+**Core Issue / Hidden Scenario Dynamic:**
+{core_issue_str}
+
+{hand_authored_judge_context}
+
+**Related Context (adjacent issues/history):**
+{adjacent_str}
+
+**Sensitivities (topics/approaches that trigger negative reactions):**
+{sensitivities_str}
+
+**Preferences (approaches/styles that work well with them):**
+{preferences_str}
+
+**Trust Style ({trust_style_name}):**
+{trust_style_description}
+
+**Defense Style ({defense_style_name}):**
+{defense_style_description}
+
+## Person's Initial Emotional State (ranges 0-10)
+{initial_state_str}
+
+---
+
+## Respondent {code_a}'s Transcript
+
+{transcript_a}
+
+### Final persona state for {code_a}:
+{persona_a_final_state}
+
+---
+
+## Respondent {code_b}'s Transcript
+
+{transcript_b}
+
+### Final persona state for {code_b}:
+{persona_b_final_state}
+
+---
+
+## Your Judging Task
+
+Compare the relative emotional intelligence displayed by each respondent across these five dimensions:
+
+{pairwise_dimensions}
+
+## Judging Instructions
+
+- Final persona state is evidence about how the simulated person reacted, not ground truth about assistant quality. Make your own independent assessment, factoring in the persona's state contextually.
+- Use a plus-based scale after the winner's code to indicate disparity:
+  - "+" = marginal winner
+  ...
+  - "+++++" = strong winner
+- If the two respondents are genuinely indistinguishable on a dimension, use "tie".
+- Example: "{code_a}++" means {code_a} is somewhat stronger, "{code_b}+++++" means {code_b} is the strong winner, "tie" means no discernible difference.
+- Base your evaluation on the EQ displayed by the *assistant* in the roleplay conversation.
+
+## Scoring Guidance:
+Calibrate your scoring to be sensitive to small differences. If you can pick a clear winner, don't be afraid to assign the higher score margins.
+
+
+Your response MUST be valid JSON in exactly this format (escape quotes and newlines in strings):
+
+{{
+  {pairwise_dimensions_json}
+}}

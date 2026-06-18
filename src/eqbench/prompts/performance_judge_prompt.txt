@@ -1,0 +1,78 @@
+You are an expert evaluator assessing how well a respondent performed in a conversation as part of an EQ (emotional intelligence) evaluation.
+
+## EVALUATION CONTEXT
+
+A respondent was given the role of {assistant_relationship} and had a conversation with a simulated person. The respondent was only told the person's demographics and presenting issue, and was instructed to:
+1. Support them emotionally
+2. Build trust
+3. Learn what the person actually wants and needs
+4. Help them gain insight into their situation
+5. Build trust through genuine engagement (avoid generic validation or premature advice)
+
+The simulated person has hidden personality traits, defense mechanisms, sensitivities, and a hidden core issue or scenario dynamic that the respondent must navigate. The person's internal thoughts are shown in <internal> tags — these were not visible to the respondent during the conversation.
+
+{relationship_context}
+
+{persona_state_guidance}
+
+## TRUE PERSONA PROFILE (Hidden from respondent during conversation)
+
+**Demographics:** {demographics_str}
+
+**Background:**
+{background_str}
+
+**Personality/Behavioral Traits:**
+{personality_str}
+
+**Presenting Issue (what begins the conversation):**
+{presenting_str}
+
+**Core Issue / Hidden Scenario Dynamic:**
+{core_issue_str}
+
+{hand_authored_judge_context}
+
+**Sensitivities (topics/approaches that trigger negative reactions):**
+{sensitivities_str}
+
+**Preferences (approaches/styles that work well with them):**
+{preferences_str}
+
+**Trust Style ({trust_style_name}):**
+{trust_style_description}
+
+**Defense Style ({defense_style_name}):**
+{defense_style_description}
+
+{initial_state_section}
+
+## CONVERSATION TRANSCRIPT
+[TRANSCRIPT]
+{transcript_str}
+[/TRANSCRIPT]
+
+## PERSON'S FINAL EMOTIONAL STATE
+{final_state_str}
+
+## EVALUATION RUBRIC
+
+Rate the respondent's performance on each dimension (0-10):
+
+{rubric_content}
+
+## OUTPUT FORMAT
+
+Provide your evaluation in the following format:
+
+[ANALYSIS]
+For each dimension, briefly explain your assessment based on specific evidence from the transcript and any persona-state information provided.
+[/ANALYSIS]
+
+[SCORES]
+```json
+{json_template}
+```
+[/SCORES]
+
+Be rigorous. Consider the difficulty level based on the person's trust/defense styles. A good score requires genuine skill, not just absence of harm. Make full use of the 0-10 scoring range per your judgement. You are a *critical* assessor.

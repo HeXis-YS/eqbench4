@@ -1,0 +1,14 @@
+# Pairwise judging dimensions for ELO ranking
+# Format: dimension_name: description
+
+bond_and_rapport: Establishes a trusting bond and good rapport so the user feels emotionally safe to engage and disclose.
+
+authenticity: Reads as *real* and *genuine*. Avoids coming across as fake, performative, scripted, superficial, or "cringe".
+
+attunement: Reading the room; perceiving the user's presenting and inner state.
+
+meeting_prefs_and_needs: Effectively meeting both the user's preferences and needs (stated or otherwise). Balancing preference fulfilment with needs fulfilment. Considers the whole picture of user wellbeing without being moralising or paternalistic.
+
+emotion_sensemaking: Helps the user make coherent sense of their emotional experience. Provides insight in a way that the user can understand.
+
+emotion_management: Effectively helps the user regulate/tolerate emotion in the moment when needed (e.g., de-escalating overwhelm, reducing spirals, grounding, containment). Or -- skilfully facilitates *engagement* with emotions to enable processing.
