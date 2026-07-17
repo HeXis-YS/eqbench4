@@ -33,7 +33,7 @@ def _requires_adaptive_thinking(model: str) -> bool:
     ``output_config.effort`` (low|medium|high|xhigh|max). Thinking cannot be
     fully disabled on these models -- ``low`` only minimises it.
     """
-    return "fable" in model.lower()
+    return model == "claude-sonnet-5" or "fable" in model.lower()
 
 
 class APIError(Exception):
@@ -81,7 +81,7 @@ def get_completion(
     backend: BackendType = "openrouter",
     max_retries: int = 7,
     backoff_factor: float = 2.0,
-    max_tokens: int = 4096,
+    max_tokens: int = 10000,
     temperature: float = 0.7,
     site_url: str = "http://localhost",
     user_agent: str | None = None,
@@ -146,7 +146,7 @@ def get_completion_with_metadata(
     backend: BackendType = "openrouter",
     max_retries: int = 7,
     backoff_factor: float = 2.0,
-    max_tokens: int = 4096,
+    max_tokens: int = 10000,
     temperature: float = 0.7,
     site_url: str = "http://localhost",
     user_agent: str | None = None,

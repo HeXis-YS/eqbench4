@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, List, Set, Tuple
+from typing import Any, List, Optional, Set, Tuple, Union
+
+from eqbench.ranking.config import rng
 
 logger = logging.getLogger(__name__)
 
@@ -201,20 +203,24 @@ def nested_evenly_spaced(pool: List[Any], k: int) -> List[Any]:
 def _pick_matchups(
     rank: int,
     ladder_len: int,
-    neighbour_distances: Tuple[int, ...],
-    matchup_rates_by_distance: Tuple[int, ...],
+    neighbour_distances: Tuple[Optional[int], ...],
+    matchup_rates_by_distance: Union[int, Tuple[int, ...]],
 ) -> List[int]:
     """
-    Deterministic neighbour selection for ELO ranking stages.
+    Opponent selection for ELO ranking stages.
 
-    Picks all ladder positions at exact neighbour distances whose configured
-    matchup rate is positive. No global cap and no randomness.
+    Stage 1 uses ``neighbour_distances == (None,)`` to sample sparse anchors
+    across the whole ladder, matching the creative-writing traversal. Later
+    stages pick all ladder positions at exact neighbour distances whose
+    configured matchup rate is positive.
 
     Args:
         rank: Current rank position of the test model in the ladder
         ladder_len: Total number of models in the ladder
-        neighbour_distances: Exact rank distances to consider
-        matchup_rates_by_distance: Per-opponent comparison cap for each distance
+        neighbour_distances: Exact rank distances to consider, or (None,) for
+            sparse whole-ladder Stage 1 anchors
+        matchup_rates_by_distance: Per-opponent comparison cap for each
+            distance, or Stage 1 whole-ladder opponent count
 
     Returns:
         List of opponent indices (sorted)
@@ -222,10 +228,20 @@ def _pick_matchups(
     if ladder_len <= 1:
         return []
 
+    if neighbour_distances == (None,):
+        samples_per_tier = int(matchup_rates_by_distance)
+        possible_opp_indices = [i for i in range(ladder_len) if i != rank]
+        if len(possible_opp_indices) <= samples_per_tier:
+            return possible_opp_indices
+        return sorted(rng.sample(possible_opp_indices, samples_per_tier))
+
+    if not isinstance(matchup_rates_by_distance, tuple):
+        raise TypeError("neighbour sampling stages require tuple matchup rates")
+
     picks: Set[int] = set()
 
     for distance in neighbour_distances:
-        if distance <= 0:
+        if distance is None or distance <= 0:
             continue
 
         try:

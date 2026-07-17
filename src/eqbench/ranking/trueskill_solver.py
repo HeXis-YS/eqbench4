@@ -14,6 +14,7 @@ import trueskill
 from eqbench.ranking.config import (
     DEFAULT_ANCHOR_MODELS,
     DEFAULT_ELO,
+    LOCAL_DELTA_CI_RADIUS,
     TRUESKILL_BOOTSTRAP_JOBS,
     TRUESKILL_BOOTSTRAP_RESAMPLES,
     TRUESKILL_BOOTSTRAP_SOLVER_TRIALS,
@@ -136,6 +137,41 @@ def _nonlocal_bootstrap_once(
         expansion_mode=expansion_mode,
     )
     return sample_idx, _center_to_baseline(dict(ratings), baseline)
+
+
+def _pair_stratified_bootstrap_once(
+    payload: Tuple[Any, ...],
+) -> Tuple[int, Dict[str, float]]:
+    if len(payload) == 2:
+        sample_idx, seed = payload
+        all_models = _BOOTSTRAP_WORKER_CONTEXT["all_models"]
+        comparisons_by_pair = _BOOTSTRAP_WORKER_CONTEXT["comparisons_by_pair"]
+        bin_size = _BOOTSTRAP_WORKER_CONTEXT["bin_size"]
+        solver_trials = _BOOTSTRAP_WORKER_CONTEXT["solver_trials"]
+        expansion_mode = _BOOTSTRAP_WORKER_CONTEXT["expansion_mode"]
+    else:
+        (
+            sample_idx,
+            seed,
+            all_models,
+            comparisons_by_pair,
+            bin_size,
+            solver_trials,
+            expansion_mode,
+        ) = payload
+    rng = random.Random(seed)
+    sampled = _make_pair_stratified_bootstrap_sample(comparisons_by_pair, rng)
+    ratings = solve_with_trueskill(
+        all_models=all_models,
+        comparisons=sampled,
+        bin_size=bin_size,
+        use_fixed_initial_ratings=True,
+        return_sigma=False,
+        num_trials=solver_trials,
+        n_jobs=1,
+        expansion_mode=expansion_mode,
+    )
+    return sample_idx, dict(ratings)
 
 
 def _init_nonlocal_bootstrap_worker(
@@ -975,6 +1011,131 @@ def compute_nonlocal_percentile_bootstrap_ratings(
             "bootstrap_center_offset": center - baseline.get(model, DEFAULT_ELO),
             "base_elo": baseline.get(model, DEFAULT_ELO),
             "n_bootstrap": float(len(values)),
+        }
+
+    return final
+
+
+def compute_local_delta_percentile_bootstrap_ratings(
+    all_models: List[str],
+    comparisons: List[Dict[str, Any]],
+    bin_size: int = WIN_MARGIN_BIN_SIZE,
+    base_num_trials: int = TRUESKILL_NUM_TRIALS,
+    bootstrap_num_trials: int = TRUESKILL_BOOTSTRAP_SOLVER_TRIALS,
+    n_bootstrap: int = TRUESKILL_BOOTSTRAP_RESAMPLES,
+    bootstrap_jobs: int = TRUESKILL_BOOTSTRAP_JOBS,
+    seed: int = 12345,
+    expansion_mode: str = "default",
+    neighbor_radius: int = LOCAL_DELTA_CI_RADIUS,
+) -> Dict[str, Dict[str, float]]:
+    """
+    Final rating method with local-neighbour delta percentile CIs.
+
+    The point Elo is the full-data baseline solve. Bootstrap samples estimate
+    uncertainty in each model's relative position against a fixed window of
+    nearby baseline-rank neighbours:
+
+        error_b = mean(model_b - neighbours_b) - mean(model_base - neighbours_base)
+
+    CI bounds are baseline Elo plus the 2.5/97.5 percentiles of those errors.
+    This removes broad absolute solve drift and targets local rank uncertainty.
+    """
+    baseline = solve_with_trueskill(
+        all_models=all_models,
+        comparisons=comparisons,
+        bin_size=bin_size,
+        use_fixed_initial_ratings=True,
+        return_sigma=False,
+        num_trials=base_num_trials,
+        expansion_mode=expansion_mode,
+    )
+    baseline = dict(baseline)
+    ordered = sorted(all_models, key=lambda model: baseline.get(model, DEFAULT_ELO), reverse=True)
+    comparisons_by_pair = _group_comparisons_by_pair(comparisons)
+
+    sample_jobs = [
+        (sample_idx, seed + sample_idx * 1009)
+        for sample_idx in range(n_bootstrap)
+    ]
+
+    samples: List[Tuple[int, Dict[str, float]]] = []
+    if bootstrap_jobs and bootstrap_jobs > 1 and n_bootstrap > 1:
+        with ProcessPoolExecutor(
+            max_workers=min(bootstrap_jobs, n_bootstrap),
+            initializer=_init_nonlocal_bootstrap_worker,
+            initargs=(
+                all_models,
+                comparisons_by_pair,
+                baseline,
+                bin_size,
+                bootstrap_num_trials,
+                expansion_mode,
+            ),
+        ) as pool:
+            futures = [pool.submit(_pair_stratified_bootstrap_once, sample_job) for sample_job in sample_jobs]
+            for future in as_completed(futures):
+                samples.append(future.result())
+    else:
+        _init_nonlocal_bootstrap_worker(
+            all_models,
+            comparisons_by_pair,
+            baseline,
+            bin_size,
+            bootstrap_num_trials,
+            expansion_mode,
+        )
+        for sample_job in sample_jobs:
+            samples.append(_pair_stratified_bootstrap_once(sample_job))
+
+    sample_ratings = [ratings for _, ratings in sorted(samples, key=lambda item: item[0])]
+
+    final: Dict[str, Dict[str, float]] = {}
+    for rank_idx, model in enumerate(ordered):
+        neighbours = [
+            ordered[neighbour_idx]
+            for neighbour_idx in range(rank_idx - neighbor_radius, rank_idx + neighbor_radius + 1)
+            if neighbour_idx != rank_idx and 0 <= neighbour_idx < len(ordered)
+        ]
+        base = baseline.get(model, DEFAULT_ELO)
+
+        if not neighbours or not sample_ratings:
+            errors = [0.0]
+        else:
+            base_avg_delta = sum(
+                base - baseline.get(neighbour, DEFAULT_ELO)
+                for neighbour in neighbours
+            ) / len(neighbours)
+            errors = []
+            for sample in sample_ratings:
+                sample_model = sample.get(model, base)
+                boot_avg_delta = sum(
+                    sample_model - sample.get(neighbour, baseline.get(neighbour, DEFAULT_ELO))
+                    for neighbour in neighbours
+                ) / len(neighbours)
+                errors.append(boot_avg_delta - base_avg_delta)
+
+        sorted_errors = sorted(errors)
+        low = base + _percentile(sorted_errors, 0.025)
+        high = base + _percentile(sorted_errors, 0.975)
+        mean_error = sum(errors) / len(errors)
+        sd = (
+            math.sqrt(sum((error - mean_error) ** 2 for error in errors) / (len(errors) - 1))
+            if len(errors) > 1
+            else 0.0
+        )
+
+        final[model] = {
+            "elo": base,
+            "ci_low": low,
+            "ci_high": high,
+            "sigma": sd,
+            "bootstrap_mean": base + mean_error,
+            "bootstrap_sd": sd,
+            "bootstrap_center_offset": mean_error,
+            "base_elo": base,
+            "n_bootstrap": float(len(errors)),
+            "local_delta_radius": float(neighbor_radius),
+            "local_delta_neighbors": float(len(neighbours)),
         }
 
     return final

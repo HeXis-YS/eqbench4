@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import random
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 
 # TrueSkill parameters (matching creative-writing bench scale)
 DEFAULT_ELO: float = 1200.0
@@ -16,13 +16,14 @@ WIN_MARGIN_BIN_SIZE: int = 20
 WIN_MARGIN_BIN_SIZE_FOR_CI: int = 3
 TRUESKILL_EXPANSION_MODE: str = "base3-margin6"
 
-# Multi-trial shuffle averaging (eliminates TrueSkill sequential ordering bias)
-TRUESKILL_NUM_TRIALS: int = 30       # Default for interim/ladder-traversal solves
-TRUESKILL_NUM_TRIALS_FINAL: int = 30  # Baseline solve for final bootstrap centering
+# Multi-trial shuffle averaging for TrueSkill's sequential updates.
+TRUESKILL_NUM_TRIALS: int = 500       # Default for interim/ladder-traversal solves
+TRUESKILL_NUM_TRIALS_FINAL: int = 500  # Baseline solve for final bootstrap centering
 TRUESKILL_SOLVER_JOBS: int = 16       # Parallel shuffle-trial workers
 TRUESKILL_BOOTSTRAP_RESAMPLES: int = 200
-TRUESKILL_BOOTSTRAP_SOLVER_TRIALS: int = 3
+TRUESKILL_BOOTSTRAP_SOLVER_TRIALS: int = 500
 TRUESKILL_BOOTSTRAP_JOBS: int = 16
+LOCAL_DELTA_CI_RADIUS: int = 3
 
 def _load_pairwise_dimensions() -> List[str]:
     """Load pairwise dimension names from the rubric file."""
@@ -92,14 +93,17 @@ MAX_WEIGHTED_DIFF: float = sum(
 # Legacy: unweighted max possible difference
 MAX_POSSIBLE_DIFF: int = MAX_PLUS_PER_DIMENSION * len(PAIRWISE_DIMENSIONS)
 
-# 4-stage neighbour sampling schedule.
-# Each entry: (neighbour_distances, matchup_rates_by_distance)
-# matchup_rates_by_distance is indexed by exact rank distance:
+SamplingRates = Union[int, Tuple[int, ...]]
+SamplingScheduleEntry = Tuple[Tuple[Optional[int], ...], SamplingRates]
+
+# 4-stage sampling schedule.
+# Stage 1 uses (None,) to sample sparse anchors across the whole ladder, one
+# comparison per selected opponent. Later stages sample exact rank neighbours;
+# tuple rates are per-opponent comparison caps by rank distance:
 #   index 0 => ±1 neighbours, index 1 => ±2 neighbours, index 2 => ±3 neighbours.
-# These values are per-opponent comparison caps, not total stage caps.
-SAMPLING_SCHEDULE: List[Tuple[Tuple[int, ...], Tuple[int, ...]]] = [
-    # Stage 1: nearest neighbours only
-    ((1, 2, 3), (1, 0, 0)),
+SAMPLING_SCHEDULE: List[SamplingScheduleEntry] = [
+    # Stage 1: sparse anchors across the whole ladder
+    ((None,), 10),
     # Stage 2
     ((1, 2, 3), (4, 2, 1)),
     # Stage 3

@@ -177,7 +177,7 @@ def _completion_content(
     phase: str,
     turn: int | None = None,
     attempt: int | None = None,
-    max_tokens: int = 4096,
+    max_tokens: int = 10000,
     temperature: float = 0.7,
     input_cost_per_million: float | None = None,
     output_cost_per_million: float | None = None,

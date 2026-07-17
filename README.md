@@ -40,11 +40,13 @@ Refresh the [EQ-Bench site](https://github.com/EQ-bench) leaderboard from your `
 uv run python export_to_site.py --site-dir /path/to/EQ-bench-site
 ```
 
-That's it — it reads `results/elo_results.json` + the `r*.json` run files and writes the
-leaderboard data, transcripts, and personas into the site repo (ready to commit).
+That's it — it reads `results/elo_results.json` + the `r*.json` run files, regenerates
+`results/judge_bias_report.json`, and writes the leaderboard data, transcripts, personas,
+and judge robustness data into the site repo (ready to commit).
 
 Notes:
 
 - Run with **`uv run`** so the in-repo `eqbench` package is the one imported.
 - `--site-dir` is the only argument you usually need; everything else defaults to the paths
   above (`--results-dir results`, the bundled dataset and rubric files).
+- Use `--skip-judge-bias` if you want to reuse an existing judge robustness report.

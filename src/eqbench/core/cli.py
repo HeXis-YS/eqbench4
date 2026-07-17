@@ -174,6 +174,87 @@ def _score_bar(value: float, max_val: float, width: int = 20) -> str:
     return f"[{bar}]"
 
 
+def run_summary_only(args) -> int:
+    """Standalone summary stage that doesn't need persona/evaluated model config.
+
+    Reads ``model_creds`` and summary settings straight from config.yaml so the
+    summariser can be (re)run over existing results without a full eval setup.
+    """
+    from eqbench.analysis.model_summary import SummaryModelConfig, run_summary_stage
+    from eqbench.core.config import _find_config_file, _load_model_creds, load_yaml_config
+
+    config_path = _find_config_file(Path(args.config) if args.config else None)
+    if config_path is None:
+        logging.error("No config.yaml found for --summary-only")
+        return 1
+    yaml_config = load_yaml_config(config_path)
+    model_creds = _load_model_creds(yaml_config)
+
+    summary_id = args.summary_model or yaml_config.get("summary_model", "google/gemini-3.1-pro-preview")
+    if summary_id not in model_creds:
+        logging.error(f"[Summary] No credentials for summary model '{summary_id}' in model_creds")
+        return 1
+    creds = model_creds[summary_id]
+    summary_cfg = SummaryModelConfig(
+        model=summary_id,
+        api_key=creds.api_key,
+        base_url=creds.base_url,
+        backend=creds.backend,
+        input_cost_per_million=creds.input_cost_per_million,
+        output_cost_per_million=creds.output_cost_per_million,
+    )
+    results_dir = args.results_dir or (args.output.parent if args.output else Path("results"))
+    max_transcripts = yaml_config.get("summary_max_transcripts", 14)
+    logging.info(f"[Summary] Generating model tendency summaries with {summary_id}...")
+    run_summary_stage(
+        results_dir=results_dir,
+        summary_cfg=summary_cfg,
+        max_transcripts=max_transcripts,
+        only_model=None,
+        force=args.redo_summary,
+    )
+    return 0
+
+
+def run_model_summary_stage(config, results_dir: Path, force: bool = False,
+                            only_current_model: bool = False) -> None:
+    """Run the model tendency summary stage (resumable, gated by config).
+
+    Builds the summariser endpoint from the configured ``summary_model`` id via
+    the shared ``model_creds`` table, then summarises every result file that is
+    missing a current summary. ``only_current_model`` restricts to the model
+    just evaluated; ``force`` regenerates regardless of cache.
+    """
+    from eqbench.analysis.model_summary import SummaryModelConfig, run_summary_stage
+    from eqbench.core.config import ModelConfig
+
+    summary_id = config.summary_model
+    try:
+        endpoint = ModelConfig.from_model_id(summary_id, config.model_creds)
+    except ValueError as e:
+        logging.error(f"[Summary] Cannot run summary stage: {e}")
+        return
+
+    summary_cfg = SummaryModelConfig(
+        model=endpoint.model,
+        api_key=endpoint.api_key,
+        base_url=endpoint.base_url,
+        backend=endpoint.backend,
+        input_cost_per_million=endpoint.input_cost_per_million,
+        output_cost_per_million=endpoint.output_cost_per_million,
+    )
+
+    only_model = config.evaluated_model.model if only_current_model else None
+    logging.info(f"[Summary] Generating model tendency summaries with {summary_id}...")
+    run_summary_stage(
+        results_dir=results_dir,
+        summary_cfg=summary_cfg,
+        max_transcripts=config.summary_max_transcripts,
+        only_model=only_model,
+        force=force,
+    )
+
+
 def main() -> int:
     """Main CLI entry point."""
     parser = argparse.ArgumentParser(
@@ -333,10 +414,44 @@ def main() -> int:
              "then run ELO analysis from scratch for that model",
     )
 
+    # Model tendency summary flags
+    parser.add_argument(
+        "--skip-summary",
+        action="store_true",
+        help="Skip the model tendency summary stage (runs by default after ELO)",
+    )
+    parser.add_argument(
+        "--redo-summary",
+        action="store_true",
+        help="Regenerate the model tendency summary even if a current one is cached",
+    )
+    parser.add_argument(
+        "--summary-only",
+        action="store_true",
+        help="Only (re)generate model tendency summaries from existing results; no eval/judging/ELO",
+    )
+    parser.add_argument(
+        "--summary-model",
+        type=str,
+        default=None,
+        help="Override the summariser model id (defaults to config.yaml summary_model)",
+    )
+
     args = parser.parse_args()
 
     # Setup logging
     setup_logging(args.verbose)
+
+    # Handle summary-only command (regenerate summaries from existing results)
+    if args.summary_only:
+        try:
+            return run_summary_only(args)
+        except KeyboardInterrupt:
+            logging.info("Interrupted by user")
+            return 130
+        except Exception as e:
+            logging.error(f"Error: {e}", exc_info=True)
+            return 1
 
     # Handle compute-elo-only command (doesn't need full config)
     if args.compute_elo_only:
@@ -372,6 +487,8 @@ def main() -> int:
             config_file=args.config,
             enable_pointwise_scoring=not args.disable_pointwise_scoring,
             redo_judging=args.redo_judging,
+            enable_model_summary=False if args.skip_summary else None,
+            summary_model=args.summary_model,
         )
 
         # Run evaluation
@@ -436,6 +553,18 @@ def main() -> int:
                 logging.error(f"ELO analysis error: {error}")
             else:
                 print_elo_summary(ratings)
+
+        # Model tendency summary stage (on by default, gated by --skip-summary)
+        if config.enable_model_summary and not args.skip_summary:
+            results_dir = args.results_dir or config.output_path.parent
+            try:
+                run_model_summary_stage(
+                    config, results_dir,
+                    force=args.redo_summary,
+                    only_current_model=True,
+                )
+            except Exception as e:
+                logging.error(f"[Summary] Summary stage failed: {e}", exc_info=True)
 
         final_costs = update_run_api_costs(ResultsManager(config.output_path), config.run_id)
         print_api_cost_summary(final_costs)

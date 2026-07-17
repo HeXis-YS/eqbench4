@@ -300,6 +300,12 @@ class EvalConfig:
     # Scoring control
     enable_pointwise_scoring: bool = True  # Include pointwise performance-judge rubric scoring
 
+    # Model tendency summary stage
+    enable_model_summary: bool = True            # Run the summariser stage after ELO
+    summary_model: str = "google/gemini-3.1-pro-preview"
+    summary_max_transcripts: int = 14            # Transcripts sampled as evidence per model
+    summary_include_relative: bool = False       # Feed cross-model relative standing to summariser
+
     # Re-run modes
     redo_judging: bool = False  # Re-run only judging for completed conversations
 
@@ -381,6 +387,8 @@ def load_config(
     config_file: str | Path | None = None,
     enable_pointwise_scoring: bool = True,
     redo_judging: bool = False,
+    enable_model_summary: bool | None = None,
+    summary_model: str | None = None,
 ) -> EvalConfig:
     """
     Load evaluation configuration from config.yaml and CLI arguments.
@@ -495,6 +503,13 @@ def load_config(
             ds_path = Path("src/eqbench/datasets/test.json")
     out_path = Path(output_path)
 
+    # Model tendency summary settings (CLI overrides config.yaml)
+    if enable_model_summary is None:
+        enable_model_summary = yaml_config.get("enable_model_summary", True)
+    summary_model_id = summary_model or yaml_config.get("summary_model", "google/gemini-3.1-pro-preview")
+    summary_max_transcripts = yaml_config.get("summary_max_transcripts", 14)
+    summary_include_relative = yaml_config.get("summary_include_relative", False)
+
     return EvalConfig(
         persona_models=persona_model_cfgs,
         evaluated_model=evaluated_cfg,
@@ -516,6 +531,10 @@ def load_config(
         elo_judge_timeout=elo_judge_timeout,
         user_agent=user_agent,
         enable_pointwise_scoring=enable_pointwise_scoring,
+        enable_model_summary=enable_model_summary,
+        summary_model=summary_model_id,
+        summary_max_transcripts=summary_max_transcripts,
+        summary_include_relative=summary_include_relative,
         redo_judging=redo_judging,
         model_creds=model_creds,
     )

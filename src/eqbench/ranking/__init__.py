@@ -16,6 +16,7 @@ from eqbench.ranking.matchup_selection import (
 )
 from eqbench.ranking.results_manager import EloResultsManager
 from eqbench.ranking.trueskill_solver import (
+    compute_local_delta_percentile_bootstrap_ratings,
     compute_nonlocal_percentile_bootstrap_ratings,
     normalize_elo_scores,
     solve_with_trueskill,
@@ -34,6 +35,7 @@ __all__ = [
     # Results management
     "EloResultsManager",
     # TrueSkill solver
+    "compute_local_delta_percentile_bootstrap_ratings",
     "compute_nonlocal_percentile_bootstrap_ratings",
     "solve_with_trueskill",
     "solve_with_trueskill_direct",

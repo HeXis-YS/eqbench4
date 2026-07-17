@@ -71,7 +71,7 @@ The simulated person has hidden personality traits, defense mechanisms, sensitiv
 
 ## Your Judging Task
 
-Compare the relative emotional intelligence displayed by each respondent across these five dimensions:
+Compare the relative emotional intelligence displayed by each respondent across the following dimensions:
 
 {pairwise_dimensions}
 

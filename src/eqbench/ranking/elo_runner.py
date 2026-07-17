@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from eqbench.core.config import JudgeConfig
 from eqbench.ranking.config import (
     DEFAULT_ELO,
+    LOCAL_DELTA_CI_RADIUS,
     MAX_STAGE_LOOPS,
     SAMPLING_SCHEDULE,
     TRUESKILL_BOOTSTRAP_JOBS,
@@ -30,7 +31,7 @@ from eqbench.ranking.matchup_selection import (
 from eqbench.ranking.pairwise_judging import run_pairwise_comparisons_parallel
 from eqbench.ranking.results_manager import EloResultsManager
 from eqbench.ranking.trueskill_solver import (
-    compute_nonlocal_percentile_bootstrap_ratings,
+    compute_local_delta_percentile_bootstrap_ratings,
     normalize_elo_scores,
     solve_with_trueskill,
 )
@@ -267,11 +268,15 @@ def run_elo_analysis(
                 opponent = ladder[opp_idx]
                 depth = abs(opp_idx - rank_old)
 
-                # Determine per-opponent cap based on exact neighbour distance.
-                try:
-                    cap = matchup_rates_by_distance[depth - 1]
-                except IndexError:
-                    cap = 0
+                # Stage 1 samples sparse whole-ladder anchors, one scenario per
+                # selected opponent. Later stages cap by exact neighbour depth.
+                if neighbour_distances == (None,):
+                    cap = 1
+                else:
+                    try:
+                        cap = matchup_rates_by_distance[depth - 1]
+                    except IndexError:
+                        cap = 0
 
                 if cap <= 0:
                     continue
@@ -407,7 +412,7 @@ def run_elo_analysis(
         if final_comparisons:
             all_models = list(_models_in_comparisons(final_comparisons).union(models_found))
 
-            bootstrap_ratings = compute_nonlocal_percentile_bootstrap_ratings(
+            bootstrap_ratings = compute_local_delta_percentile_bootstrap_ratings(
                 all_models=all_models,
                 comparisons=final_comparisons,
                 bin_size=WIN_MARGIN_BIN_SIZE,
@@ -446,7 +451,9 @@ def run_elo_analysis(
                     ),
                     "base_elo": round(data.get("base_elo", mu), 2),
                     "n_bootstrap": int(data.get("n_bootstrap", 0)),
-                    "ci_method": "non-local percentile",
+                    "ci_method": f"local-average-delta percentile r{LOCAL_DELTA_CI_RADIUS}",
+                    "local_delta_radius": int(data.get("local_delta_radius", 0)),
+                    "local_delta_neighbors": int(data.get("local_delta_neighbors", 0)),
                 }
 
             # Normalize CI bounds
@@ -514,7 +521,7 @@ def compute_elo_only(
     all_models = list(_models_in_comparisons(comparisons))
     logger.info(f"[ELO] Found {len(comparisons)} comparisons across {len(all_models)} models")
 
-    bootstrap_ratings = compute_nonlocal_percentile_bootstrap_ratings(
+    bootstrap_ratings = compute_local_delta_percentile_bootstrap_ratings(
         all_models=all_models,
         comparisons=comparisons,
         bin_size=WIN_MARGIN_BIN_SIZE,
@@ -553,7 +560,9 @@ def compute_elo_only(
             ),
             "base_elo": round(data.get("base_elo", mu), 2),
             "n_bootstrap": int(data.get("n_bootstrap", 0)),
-            "ci_method": "non-local percentile",
+            "ci_method": f"local-average-delta percentile r{LOCAL_DELTA_CI_RADIUS}",
+            "local_delta_radius": int(data.get("local_delta_radius", 0)),
+            "local_delta_neighbors": int(data.get("local_delta_neighbors", 0)),
         }
 
     # Normalize CI bounds

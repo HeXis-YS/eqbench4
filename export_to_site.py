@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+from eqbench.analysis.judge_bias import write_judge_bias_report  # noqa: E402
 from eqbench.ranking.config import (  # noqa: E402
     TRUESKILL_EXPANSION_MODE,
     TRUESKILL_NUM_TRIALS_FINAL,
@@ -129,7 +130,7 @@ ABILITY_SHORT = {
     "emotion_sensemaking": "Insight",
     "emotion_management": "Emotion mgmt",
 }
-ABILITY_HIDDEN = {"authenticity"}  # parsed but not shown as a heatmap column
+ABILITY_HIDDEN = set()  # parsed but not shown as a heatmap column
 ABILITY_WINDOW = 4  # rank-neighbours each side
 ABILITY_RELIABILITY_K = 30
 ABILITY_WEIGHT_CAP = 80
@@ -787,6 +788,18 @@ def export_personas(dataset: Path, out_json: Path):
     )
 
 
+def load_json_or_empty(path: Path) -> dict:
+    """Load a JSON file produced by an offline analysis step, or {} if absent."""
+    if not path.exists():
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
 def load_model_summaries(path: Path) -> dict:
     if not path.exists():
         return {}
@@ -848,11 +861,16 @@ def build_judge_report(results_dir: Path) -> dict:
 def main():
     parser = argparse.ArgumentParser(description="Export EQ-Bench 4 results to the public site.")
     parser.add_argument("--results-dir", default="results")
-    parser.add_argument("--site-dir", default=str(Path.home() / "code/ai/EQ-bench-site"))
+    parser.add_argument("--site-dir", default=str(Path.home() / "code/ai/EQ-bench-site/eqbench4"))
     parser.add_argument("--dataset", default="src/eqbench/datasets/test.json")
     parser.add_argument("--rubric", default="src/eqbench/rubrics/eq_judging_rubric.txt")
     parser.add_argument("--pairwise-rubric", default="src/eqbench/rubrics/pairwise_dimensions.txt")
-    parser.add_argument("--summaries-file", default="experiments/model_tendency_summaries.json")
+    parser.add_argument("--summaries-file", default="results/model_summaries.json")
+    parser.add_argument(
+        "--skip-judge-bias",
+        action="store_true",
+        help="Do not regenerate results/judge_bias_report.json before exporting site data.",
+    )
     args = parser.parse_args()
 
     results_dir = Path(args.results_dir)
@@ -873,9 +891,20 @@ def main():
 
     print("== EQ-Bench 4 site export ==")
 
+    if args.skip_judge_bias:
+        print("0/4 Loading existing judge robustness report ...")
+        judge_bias = load_json_or_empty(results_dir / "judge_bias_report.json")
+    else:
+        print("0/4 Regenerating judge robustness report ...")
+        judge_bias = write_judge_bias_report(
+            results_dir,
+            results_dir / "judge_bias_report.json",
+            print_summary=False,
+        )
+
     # Pairwise ability accumulation needs the ELO order before transcript JSON is
     # written, because per-item transcript scores are relative to rank-neighbours.
-    print("0/3 Accumulating pairwise ability scores ...")
+    print("1/4 Accumulating pairwise ability scores ...")
     pw_acc, pw_item_acc, pw_seen = {}, {}, set()
     dim_solver_comps_abs, dim_solver_seen_abs = {}, set()
     dim_solver_comps_halo, dim_solver_seen_halo = {}, set()
@@ -897,8 +926,8 @@ def main():
     models_for_items = build_elo_order(results_dir)
     item_abilities = build_item_abilities(models_for_items, pw_item_acc, ability_keys)
 
-    # 1: transcripts (+ trait aggregation + per-item abilities)
-    print("1/3 Exporting per-model transcript JSON ...")
+    # 2: transcripts (+ trait aggregation + per-item abilities)
+    print("2/4 Exporting per-model transcript JSON ...")
     per_model = {}
     for path in sorted(results_dir.glob("r*.json")):
         res = process_result_file(path, transcripts_root, item_abilities)
@@ -906,12 +935,12 @@ def main():
             per_model[res["model"]] = res
             print(f"     {res['slug']}: {res['n']} conversations")
 
-    # 2: personas
-    print("2/3 Exporting personas JSON ...")
+    # 3: personas
+    print("3/4 Exporting personas JSON ...")
     export_personas(Path(args.dataset), docs_dir / "personas.json")
 
-    # 3: leaderboard data file (traits + neighbour-relative abilities)
-    print("3/3 Building leaderboard data ...")
+    # 4: leaderboard data file (traits + neighbour-relative abilities)
+    print("4/4 Building leaderboard data ...")
     models = build_leaderboard(results_dir, per_model)
     ability_modes = {
         "absolute": {
@@ -978,6 +1007,7 @@ def main():
     populate_fixed_blend_modes(models, ability_modes, ability_keys)
     populate_anchored_modes(models, ability_modes, ability_keys)
     attach_abilities(models, ability_modes, default_ability_mode)
+
     payload = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "dimensions": dims_meta,
@@ -990,6 +1020,7 @@ def main():
         },
         "model_summaries": model_summaries,
         "judge_report": build_judge_report(results_dir),
+        "judge_bias": judge_bias,
         "models": models,
     }
     (site_dir / "eqbench4_data.js").write_text(
