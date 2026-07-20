@@ -204,7 +204,8 @@ def run_summary_only(args) -> int:
         output_cost_per_million=creds.output_cost_per_million,
     )
     results_dir = args.results_dir or (args.output.parent if args.output else Path("results"))
-    max_transcripts = yaml_config.get("summary_max_transcripts", 14)
+    max_transcripts = yaml_config.get("summary_max_transcripts", 20)
+    summary_parallelism = int(yaml_config.get("summary_parallelism", 0))
     logging.info(f"[Summary] Generating model tendency summaries with {summary_id}...")
     run_summary_stage(
         results_dir=results_dir,
@@ -212,6 +213,7 @@ def run_summary_only(args) -> int:
         max_transcripts=max_transcripts,
         only_model=None,
         force=args.redo_summary,
+        max_workers=summary_parallelism,
     )
     return 0
 
@@ -252,6 +254,7 @@ def run_model_summary_stage(config, results_dir: Path, force: bool = False,
         max_transcripts=config.summary_max_transcripts,
         only_model=only_model,
         force=force,
+        max_workers=config.parallelism,
     )
 
 

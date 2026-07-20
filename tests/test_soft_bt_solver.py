@@ -3,9 +3,12 @@ import math
 from eqbench.ranking.soft_bt_solver import (
     BT_ELO_SCALE,
     SoftOutcome,
+    compute_local_delta_percentile_bootstrap_ratings,
     fit_soft_bt,
     gap_standard_error,
+    normalize_elo_scores,
     outcomes_from_comparisons,
+    solve_with_soft_bt,
 )
 
 
@@ -51,3 +54,40 @@ def test_transitive_three_model_order():
     )
     fit = fit_soft_bt(["a", "b", "c"], outcomes=outcomes)
     assert fit.ratings["a"] > fit.ratings["b"] > fit.ratings["c"]
+
+
+def _comparison(model_a, model_b, fraction, scenario):
+    return {
+        "pair": {"model_a": model_a, "model_b": model_b},
+        "scenario_id": scenario,
+        "iteration_index": 0,
+        "aggregated": {"fraction_for_model_a": fraction},
+    }
+
+
+def test_production_solve_and_local_bootstrap_are_deterministic():
+    comparisons = [
+        _comparison("a", "b", 0.7, f"ab-{idx}") for idx in range(8)
+    ] + [
+        _comparison("b", "c", 0.65, f"bc-{idx}") for idx in range(8)
+    ]
+    point = solve_with_soft_bt(["a", "b", "c"], comparisons)
+    assert point["a"] > point["b"] > point["c"]
+
+    first = compute_local_delta_percentile_bootstrap_ratings(
+        ["a", "b", "c"], comparisons, n_bootstrap=20, bootstrap_jobs=1, seed=7
+    )
+    second = compute_local_delta_percentile_bootstrap_ratings(
+        ["a", "b", "c"], comparisons, n_bootstrap=20, bootstrap_jobs=1, seed=7
+    )
+    assert first == second
+    assert first["a"]["n_bootstrap"] == 20
+    assert first["a"]["ci_low"] <= first["a"]["ci_high"]
+
+
+def test_anchor_normalization_maps_two_known_points():
+    normalized = normalize_elo_scores(
+        {"high": 1300.0, "low": 1100.0, "middle": 1200.0},
+        {"high": 1500.0, "low": 500.0},
+    )
+    assert normalized == {"high": 1500.0, "low": 500.0, "middle": 1000.0}

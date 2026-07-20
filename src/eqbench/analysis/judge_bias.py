@@ -7,13 +7,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from eqbench.ranking.config import (
-    TRUESKILL_EXPANSION_MODE,
-    TRUESKILL_NUM_TRIALS_FINAL,
-    WIN_MARGIN_BIN_SIZE,
-)
 from eqbench.ranking.pairwise_judging import compute_fraction_for_model
-from eqbench.ranking.trueskill_solver import solve_with_trueskill
+from eqbench.ranking.soft_bt_solver import solve_with_soft_bt
 
 
 def _run_block(data: dict[str, Any]) -> dict[str, Any] | None:
@@ -135,14 +130,9 @@ def _solve_ratings(comparisons: list[dict[str, Any]]) -> dict[str, float]:
     })
     if not models or not comparisons:
         return {}
-    ratings = solve_with_trueskill(
+    ratings = solve_with_soft_bt(
         all_models=models,
         comparisons=comparisons,
-        bin_size=WIN_MARGIN_BIN_SIZE,
-        use_fixed_initial_ratings=True,
-        return_sigma=False,
-        num_trials=TRUESKILL_NUM_TRIALS_FINAL,
-        expansion_mode=TRUESKILL_EXPANSION_MODE,
     )
     return {model: round(float(score), 4) for model, score in dict(ratings).items()}
 
@@ -240,15 +230,15 @@ def build_judge_bias_report(results_dir: Path) -> dict[str, Any]:
     self_bias.sort(key=lambda x: x["self_minus_others"], reverse=True)
 
     return {
-        "metric": "For each judge, we rerun the TrueSkill/ELO solver using only that "
+        "metric": "For each judge, we rerun the soft Bradley-Terry Elo solver using only that "
                   "judge's pairwise verdicts. We also run the same solver on all judge "
                   "verdicts pooled together, then compare each judge-only ranking to "
                   "the pooled ranking.",
         "judges": [_strip(j) for j in judges],
         "n_judge_verdicts": n_entries,
         "n_models_ranked": len(pooled_scores),
-        "ranking_method": "Per-judge TrueSkill/ELO solve over that judge's pairwise verdicts.",
-        "elo_solver_trials": TRUESKILL_NUM_TRIALS_FINAL,
+        "ranking_method": "Per-judge soft Bradley-Terry Elo solve over fractional pairwise verdicts.",
+        "rating_solver": "soft-bradley-terry",
         "pooled_elo": {_strip(model): score for model, score in pooled_scores.items()},
         "elo_by_judge": {
             _strip(jm): {_strip(model): score for model, score in per_judge_scores[jm].items()}

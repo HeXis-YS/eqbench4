@@ -7,11 +7,15 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from threading import Lock
 from typing import Any, Literal
 
 import requests
 
 logger = logging.getLogger(__name__)
+
+_OPENROUTER_REASONING_REQUIRED: set[str] = set()
+_OPENROUTER_REASONING_REQUIRED_LOCK = Lock()
 
 # Pattern to match thinking tags: <think>, <thinking>, <reasoning> and their closing tags
 THINKING_TAG_PATTERN = re.compile(
@@ -34,6 +38,19 @@ def _requires_adaptive_thinking(model: str) -> bool:
     fully disabled on these models -- ``low`` only minimises it.
     """
     return model == "claude-sonnet-5" or "fable" in model.lower()
+
+
+def _reasoning_is_mandatory(response: requests.Response | None) -> bool:
+    """Return whether OpenRouter rejected an explicit reasoning opt-out."""
+    if response is None or response.status_code != 400:
+        return False
+    body = (response.text or "").lower()
+    return "reasoning is mandatory" in body and "cannot be disabled" in body
+
+
+def _remember_reasoning_required(model: str) -> None:
+    with _OPENROUTER_REASONING_REQUIRED_LOCK:
+        _OPENROUTER_REASONING_REQUIRED.add(model)
 
 
 class APIError(Exception):
@@ -89,6 +106,7 @@ def get_completion(
     input_cost_per_million: float | None = None,
     output_cost_per_million: float | None = None,
     anthropic_thinking: bool | dict[str, Any] = False,
+    reasoning_effort: str | None = None,
 ) -> str:
     """
     Get a completion from an LLM API with automatic retries.
@@ -134,6 +152,7 @@ def get_completion(
         input_cost_per_million=input_cost_per_million,
         output_cost_per_million=output_cost_per_million,
         anthropic_thinking=anthropic_thinking,
+        reasoning_effort=reasoning_effort,
     )
     return result.content
 
@@ -154,6 +173,7 @@ def get_completion_with_metadata(
     input_cost_per_million: float | None = None,
     output_cost_per_million: float | None = None,
     anthropic_thinking: bool | dict[str, Any] = False,
+    reasoning_effort: str | None = None,
 ) -> CompletionResult:
     """Get a completion and return content with usage/cost metadata."""
     if not api_key:
@@ -171,7 +191,8 @@ def get_completion_with_metadata(
         )
     else:
         headers, payload, api_url = _build_openai_request(
-            model, messages, api_key, base_url, max_tokens, temperature, site_url, user_agent
+            model, messages, api_key, base_url, max_tokens, temperature, site_url, user_agent,
+            reasoning_effort=reasoning_effort,
         )
 
     # Retry loop
@@ -213,6 +234,15 @@ def get_completion_with_metadata(
 
         except requests.exceptions.RequestException as err:
             logger.warning(f"[{model}] attempt {attempt + 1}/{max_retries} failed: {err}")
+            error_response = getattr(err, "response", None)
+            if "openrouter.ai" in base_url and _reasoning_is_mandatory(error_response):
+                _remember_reasoning_required(model)
+                payload["reasoning"] = {"enabled": True}
+                logger.warning(
+                    "[%s] OpenRouter requires reasoning; enabling it for this retry and future calls",
+                    model,
+                )
+                continue
             if attempt + 1 == max_retries:
                 raise APIError(f"Giving up after {max_retries} tries: {err}") from err
             time.sleep(backoff_factor**attempt)
@@ -390,6 +420,7 @@ def _build_openai_request(
     temperature: float,
     site_url: str,
     user_agent: str | None,
+    reasoning_effort: str | None = None,
 ) -> tuple[dict[str, str], dict[str, Any], str]:
     """Build request for OpenAI-compatible API (including OpenRouter)."""
     # Ensure URL ends with /chat/completions
@@ -441,8 +472,25 @@ def _build_openai_request(
         logger.debug("kimi-k2.5 no reasoning")
         reasoning_config = {"enabled": False}
 
+    if model in _OPENROUTER_REASONING_REQUIRED:
+        reasoning_config = {"enabled": True}
+
+    if reasoning_effort == "default":
+        # Omit the field and let the provider/model choose its normal default.
+        reasoning_config = None
+    elif reasoning_effort is not None:
+        if reasoning_effort not in {"minimal", "low", "medium", "high"}:
+            raise ValueError(f"Unsupported reasoning effort: {reasoning_effort}")
+        reasoning_config = {"effort": reasoning_effort}
+
     if reasoning_config is not None:
-        payload["reasoning"] = reasoning_config
+        if "openrouter.ai" in base_url:
+            payload["reasoning"] = reasoning_config
+        elif "effort" in reasoning_config:
+            # The standard OpenAI-compatible field used by providers such as
+            # Google's Gemini endpoint. OpenRouter instead uses the nested
+            # ``reasoning`` object above.
+            payload["reasoning_effort"] = reasoning_config["effort"]
 
     return headers, payload, api_url
 

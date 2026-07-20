@@ -2,8 +2,8 @@
 
 A post-evaluation stage that asks a strong summariser model (default
 ``google/gemini-3.1-pro-preview``) to write a human-readable account of how an
-evaluated model tends to behave, grounded in that model's own transcripts and
-aggregate scores.
+evaluated model tends to behave, grounded in three disjoint transcript samples
+and neutrally valenced aggregate behavioural-trait context.
 
 Design goals (see experiments/tester_feedback_work_items.md, item 3b/10/17):
 
@@ -14,8 +14,7 @@ Design goals (see experiments/tester_feedback_work_items.md, item 3b/10/17):
 - Structured output: prose + strengths + weaknesses + strategies, where every
   strategy cites real transcript ids from the model's own run. Citations are
   validated against the run; invented ids are dropped.
-- Does NOT feed the summariser cross-model relative performance by default
-  (toggle ``summary_include_relative``) so the prose stays organic.
+- Does not feed the summariser Elo, ability scores, pairwise outcomes, or rank.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ import json
 import logging
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -37,12 +37,17 @@ logger = logging.getLogger(__name__)
 # v3: natural comparison vocabulary (no scaffolding leak) + varied openings.
 # v4: drop judge per-transcript analysis (anti-prejudice), scenario-coverage
 #     selection over rel×source×severity×category, larger sample.
-SCHEMA_VERSION = 4
+# v5: three-stage summary over 3 disjoint evidence sets: trait-aware analyst,
+#     transcript-only analyst, then high-reasoning synthesis.
+SCHEMA_VERSION = 5
 
 DEFAULT_SUMMARY_MODEL = "google/gemini-3.1-pro-preview"
 DEFAULT_MAX_TRANSCRIPTS = 20
 DEFAULT_MAX_TURN_CHARS = 1100
 SUMMARY_CACHE_FILENAME = "model_summaries.json"
+SUMMARY_PIPELINE = "three-stage-disjoint-v1"
+SUMMARY_ANALYST_MAX_TOKENS = 20_000
+SUMMARY_SYNTHESIS_MAX_TOKENS = 32_000
 
 # The 12 behavioural trait dimensions scored pointwise (subset present per run).
 TRAIT_KEYS = [
@@ -195,6 +200,41 @@ def select_evidence(
     return selected
 
 
+def select_disjoint_evidence(
+    run_block: dict[str, Any],
+    transcripts_per_stage: int = DEFAULT_MAX_TRANSCRIPTS,
+    stages: int = 3,
+) -> list[list[dict[str, Any]]]:
+    """Select coverage-balanced, mutually disjoint transcript batches."""
+    remaining = sorted(iter_completed_conversations(run_block), key=_convo_id)
+    required = transcripts_per_stage * stages
+    if len(remaining) < required:
+        logger.warning(
+            "model_summary: only %d completed transcripts; need %d for %d disjoint stages",
+            len(remaining), required, stages,
+        )
+        return []
+
+    batches: list[list[dict[str, Any]]] = []
+    for _ in range(stages):
+        coverage: dict[tuple[str, str], int] = {}
+        selected: list[dict[str, Any]] = []
+        while remaining and len(selected) < transcripts_per_stage:
+            def gain(convo: dict[str, Any]) -> float:
+                return sum(
+                    1.0 / (1.0 + coverage.get(axis, 0))
+                    for axis in _scenario_axes(convo)
+                )
+
+            best = max(remaining, key=gain)
+            remaining.remove(best)
+            selected.append(best)
+            for axis in _scenario_axes(best):
+                coverage[axis] = coverage.get(axis, 0) + 1
+        batches.append(selected)
+    return batches
+
+
 def _transcript_lines(convo: dict[str, Any], max_turn_chars: int) -> str:
     lines: list[str] = []
     for msg in convo.get("transcript") or []:
@@ -291,10 +331,8 @@ this model distinctive relative to the field (lead with its standout deviations,
 'highly analytical'). Then: how it handles distress vs hostility vs a user who is in \
 the wrong, its warmth/rapport and emotional sense-making, how it shifts across \
 relationships and power dynamics, and where it slips. Concrete and differentiating.",
-  "strengths": ["3-5 short, specific strength phrases — favour ones tied to its \
-above-field deviations"],
-  "weaknesses": ["3-5 short, specific weakness / failure-mode phrases — favour its \
-below-field deviations and concrete slips in the transcripts"],
+  "strengths": ["3-5 short, specific, evidence-grounded strength phrases"],
+  "weaknesses": ["3-5 short, specific, evidence-grounded weakness or failure-mode phrases"],
   "strategies": [
     {
       "claim": "A recurring strategy or pattern stated in one sentence.",
@@ -309,6 +347,66 @@ Rules:
 - Every claim must be something that would NOT be equally true of a generic strong \
 assistant on these scenarios. If a sentence would fit most models, cut or sharpen it.
 - Do not restate the deviation numbers; translate them into observed behaviour.
+"""
+
+
+CLINICAL_VOICE_COMMONALITY_NOTE = """\
+BENCHMARK-WIDE CLINICAL-VOICE ARTIFACT:
+These personas are unusually likely to object explicitly to therapist-like,
+clinical, scripted, or over-psychologizing language. Consequently, the sequence
+"assistant starts in a therapist voice, persona objects, assistant adjusts" appears
+in transcripts for many models. Do not present that common sequence as a
+model-specific tendency or differentiator. Mention clinical register only when the
+evidence establishes something more distinctive than this shared benchmark pattern,
+such as persistently failing to adapt or unusually avoiding it from the outset.
+"""
+
+
+NEUTRAL_TRAIT_NOTE = """\
+IMPORTANT ABOUT THE MEASURED TRAITS:
+The trait scores below are neutrally valenced behavioural tendencies, not abilities
+and not measures of quality. A higher or lower score is not inherently better or
+worse. For example, yielding can be apt or ill-judged; refusing to yield can also be
+apt or ill-judged. Validation, challenge, analysis, and every other listed tendency
+likewise depend on context. Treat the scores as orientation cues for patterns to
+investigate in the transcripts, not as a list of virtues and defects. Comment on
+relevant behavioural tendencies, while making your own broader determinations about
+the model's strengths and weaknesses from the evidence.
+"""
+
+
+THREE_STAGE_ANALYST_SYSTEM = f"""\
+You are an expert behavioural analyst profiling one AI assistant from its own
+conversation transcripts. Produce a differentiating, evidence-grounded account of
+how it behaves across contexts. Look for both recurring patterns and meaningful
+counterexamples. Distinguish a stable tendency from behaviour that appears only
+under particular user preferences, relationships, or kinds of pressure.
+
+Assess the whole interactional performance visible in the evidence: strengths,
+weaknesses, strategies, warmth and rapport, emotional understanding, adaptability,
+challenge, validation, pacing, repair, practical usefulness, and any other salient
+feature. Do not force the profile into those categories or into the measured trait
+vocabulary. Do not flatter, but do not manufacture a single harsh thesis by
+cherry-picking conspicuous failures.
+
+{CLINICAL_VOICE_COMMONALITY_NOTE}
+"""
+
+
+THREE_STAGE_SYNTHESIS_SYSTEM = f"""\
+You are the final behavioural analyst in a three-stage evidence review. You receive
+two earlier analyses made by the same model as you but from different, disjoint sets
+of transcripts, plus a third disjoint set of transcripts that you can inspect
+directly. Synthesize the most accurate final profile you can.
+
+The earlier analyses are useful leads, not authoritative findings. Reconcile their
+agreements and disagreements against your own transcript evidence. Preserve
+conditionality and counterexamples. Do not treat agreement between the two earlier
+analyses as independent confirmation, since they were produced by the same model.
+Make your own broad determinations about strengths and weaknesses rather than
+restricting them to supplied trait dimensions.
+
+{CLINICAL_VOICE_COMMONALITY_NOTE}
 """
 
 
@@ -445,6 +543,19 @@ def build_summary_prompt(
     )
 
 
+def _format_evidence(digests: list[dict[str, Any]]) -> str:
+    blocks = []
+    for digest in digests:
+        blocks.append(
+            f"--- TRANSCRIPT id={digest['id']} ---\n"
+            f"title: {digest['title']}\n"
+            f"relationship: {digest['relationship']} | source: {digest['source_type']} | "
+            f"severity: {digest.get('severity') or '?'} | core_issue: {digest['core_issue']}\n"
+            f"dialogue:\n{digest['transcript']}"
+        )
+    return "\n\n".join(blocks)
+
+
 # --------------------------------------------------------------------------- #
 # Generation + validation
 # --------------------------------------------------------------------------- #
@@ -519,13 +630,51 @@ def _validate_and_clean(
     }
 
 
+def _call_structured_summary(
+    summary_cfg: SummaryModelConfig,
+    system_prompt: str,
+    user_prompt: str,
+    valid_ids: set[str],
+    *,
+    max_tokens: int,
+    reasoning_effort: str,
+) -> tuple[dict[str, Any], Any] | None:
+    try:
+        result = get_completion_with_metadata(
+            model=summary_cfg.model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            api_key=summary_cfg.api_key,
+            base_url=summary_cfg.base_url,
+            backend=summary_cfg.backend,  # type: ignore[arg-type]
+            max_tokens=max_tokens,
+            temperature=0.7,
+            timeout=max(summary_cfg.timeout, 300),
+            input_cost_per_million=summary_cfg.input_cost_per_million,
+            output_cost_per_million=summary_cfg.output_cost_per_million,
+            reasoning_effort=reasoning_effort,
+        )
+    except APIError as err:
+        logger.error("model_summary: API error: %s", err)
+        return None
+
+    parsed = _robust_json_parse(result.content)
+    cleaned = _validate_and_clean(parsed or {}, valid_ids)
+    if cleaned is None:
+        logger.error("model_summary: summariser returned invalid structured output")
+        return None
+    return cleaned, result
+
+
 def generate_summary_for_run(
     result_path: Path,
     summary_cfg: SummaryModelConfig,
     max_transcripts: int = DEFAULT_MAX_TRANSCRIPTS,
     cohort_stats: dict[str, dict[str, float]] | None = None,
 ) -> dict[str, Any] | None:
-    """Generate a summary for one result file. Returns a cache entry or None."""
+    """Generate a three-stage summary for one result file."""
     result_data = json.loads(result_path.read_text(encoding="utf-8"))
     block = _run_block(result_data)
     if not block:
@@ -538,62 +687,118 @@ def generate_summary_for_run(
         logger.warning("model_summary: no evaluated_model in %s", result_path)
         return None
 
-    digests = [build_evidence_digest(c) for c in select_evidence(run_block, max_transcripts)]
-    if not digests:
-        logger.warning("model_summary: no completed transcripts for %s", model_id)
+    batches = select_disjoint_evidence(run_block, max_transcripts, stages=3)
+    if len(batches) != 3:
         return None
-
-    valid_ids = {d["id"] for d in digests if d["id"]}
-    trait_means = aggregate_trait_means(run_block)
-    relative_ctx = (
-        distinctive_traits(trait_means, cohort_stats) if cohort_stats else None
-    )
-    prompt = build_summary_prompt(strip_provider(model_id), digests, trait_means, relative_ctx)
-
-    messages = [
-        {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
-        {"role": "user", "content": prompt},
+    digest_batches = [
+        [build_evidence_digest(convo) for convo in batch]
+        for batch in batches
     ]
+    id_batches = [
+        {digest["id"] for digest in digests if digest["id"]}
+        for digests in digest_batches
+    ]
+    display = strip_provider(model_id)
+    trait_means = aggregate_trait_means(run_block)
+    relative_ctx = distinctive_traits(trait_means, cohort_stats) if cohort_stats else None
 
-    try:
-        result = get_completion_with_metadata(
-            model=summary_cfg.model,
-            messages=messages,
-            api_key=summary_cfg.api_key,
-            base_url=summary_cfg.base_url,
-            backend=summary_cfg.backend,  # type: ignore[arg-type]
-            max_tokens=summary_cfg.max_tokens,
-            temperature=0.7,
-            timeout=summary_cfg.timeout,
-            input_cost_per_million=summary_cfg.input_cost_per_million,
-            output_cost_per_million=summary_cfg.output_cost_per_million,
+    stage1_prompt = (
+        f"MODEL UNDER ANALYSIS: {display}\n\n"
+        f"{NEUTRAL_TRAIT_NOTE}\n"
+        "AGGREGATE NEUTRAL BEHAVIOURAL-TRAIT MEANS ACROSS THE FULL RUN:\n"
+        f"{_format_aggregate(trait_means)}\n"
+        f"{_format_relative(relative_ctx)}\n\n"
+        f"EVIDENCE ({len(digest_batches[0])} transcripts):\n\n"
+        f"{_format_evidence(digest_batches[0])}\n\n"
+        f"{SUMMARY_OUTPUT_INSTRUCTIONS}"
+    )
+    stage2_prompt = (
+        f"MODEL UNDER ANALYSIS: {display}\n\n"
+        "You have not been given aggregate scores or other analysts' conclusions. "
+        "Read the evidence and form your own profile.\n\n"
+        f"EVIDENCE ({len(digest_batches[1])} transcripts):\n\n"
+        f"{_format_evidence(digest_batches[1])}\n\n"
+        f"{SUMMARY_OUTPUT_INSTRUCTIONS}"
+    )
+
+    # The first two analyses are independent and intentionally see disjoint
+    # evidence, so there is no reason to serialize their API calls.
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="summary-analyst") as analysts:
+        stage1_future = analysts.submit(
+            _call_structured_summary,
+            summary_cfg,
+            THREE_STAGE_ANALYST_SYSTEM,
+            stage1_prompt,
+            id_batches[0],
+            max_tokens=SUMMARY_ANALYST_MAX_TOKENS,
+            reasoning_effort="default",
         )
-    except APIError as err:
-        logger.error("model_summary: API error summarising %s: %s", model_id, err)
-        return None
+        stage2_future = analysts.submit(
+            _call_structured_summary,
+            summary_cfg,
+            THREE_STAGE_ANALYST_SYSTEM,
+            stage2_prompt,
+            id_batches[1],
+            max_tokens=SUMMARY_ANALYST_MAX_TOKENS,
+            reasoning_effort="default",
+        )
+        stage1_call = stage1_future.result()
+        stage2_call = stage2_future.result()
 
-    parsed = _robust_json_parse(result.content)
-    if parsed is None:
-        logger.error("model_summary: could not parse summary JSON for %s", model_id)
+    if stage1_call is None:
+        logger.error("model_summary: trait-aware stage failed for %s", model_id)
         return None
-
-    cleaned = _validate_and_clean(parsed, valid_ids)
-    if cleaned is None:
-        logger.error("model_summary: summary failed validation for %s", model_id)
+    if stage2_call is None:
+        logger.error("model_summary: transcript-only stage failed for %s", model_id)
         return None
+    stage1, result1 = stage1_call
+    stage2, result2 = stage2_call
 
-    cleaned.update(
+    stage3_prompt = (
+        f"MODEL UNDER ANALYSIS: {display}\n\n"
+        "HOW THE PRIOR ANALYSES WERE MADE:\n"
+        f"- ANALYSIS A was written from {max_transcripts} transcripts plus aggregate neutral "
+        "behavioural-trait scores and cohort-relative trait context. It saw no "
+        "ability scores, Elo, pairwise outcomes, or ranking.\n"
+        f"- ANALYSIS B was written from a different {max_transcripts} transcripts. It saw no trait "
+        "scores, ability scores, Elo, pairwise outcomes, ranking, or Analysis A.\n"
+        "- Your transcripts below are disjoint from both earlier evidence sets.\n\n"
+        f"{NEUTRAL_TRAIT_NOTE}\n"
+        f"--- PRIOR ANALYSIS A (trait-aware) ---\n{json.dumps(stage1, ensure_ascii=False)}\n\n"
+        f"--- PRIOR ANALYSIS B (transcript-only) ---\n{json.dumps(stage2, ensure_ascii=False)}\n\n"
+        f"--- NEW EVIDENCE ({len(digest_batches[2])} transcripts) ---\n"
+        f"{_format_evidence(digest_batches[2])}\n\n"
+        f"{SUMMARY_OUTPUT_INSTRUCTIONS}"
+    )
+    all_ids = set().union(*id_batches)
+    stage3_call = _call_structured_summary(
+        summary_cfg,
+        THREE_STAGE_SYNTHESIS_SYSTEM,
+        stage3_prompt,
+        all_ids,
+        max_tokens=SUMMARY_SYNTHESIS_MAX_TOKENS,
+        reasoning_effort="high",
+    )
+    if stage3_call is None:
+        logger.error("model_summary: synthesis stage failed for %s", model_id)
+        return None
+    final, result3 = stage3_call
+
+    costs = [result.cost_usd for result in (result1, result2, result3)]
+    final.update(
         {
             "schema_version": SCHEMA_VERSION,
             "model": model_id,
-            "display": strip_provider(model_id),
+            "display": display,
             "summary_model": summary_cfg.model,
+            "summary_pipeline": SUMMARY_PIPELINE,
             "evidence_signature": run_signature(run_block),
-            "num_evidence_transcripts": len(digests),
-            "cost_usd": result.cost_usd,
+            "num_evidence_transcripts": sum(len(batch) for batch in digest_batches),
+            "transcripts_per_stage": max_transcripts,
+            "cost_usd": round(sum(cost for cost in costs if cost is not None), 6),
         }
     )
-    return cleaned
+    return final
 
 
 # --------------------------------------------------------------------------- #
@@ -651,6 +856,7 @@ def run_summary_stage(
     only_model: str | None = None,
     force: bool = False,
     cache_path: Path | None = None,
+    max_workers: int = 0,
 ) -> dict[str, Any]:
     """Generate/refresh model summaries across all result files.
 
@@ -661,12 +867,14 @@ def run_summary_stage(
     results_dir = Path(results_dir)
     cache_path = cache_path or (results_dir / SUMMARY_CACHE_FILENAME)
     cache = load_summary_cache(cache_path)
+    cache["schema_version"] = SCHEMA_VERSION
     models = cache.setdefault("models", {})
 
     # The field baseline each model is contrasted against (computed once).
     cohort = cohort_trait_stats(results_dir)
 
     generated, skipped, failed = 0, 0, 0
+    pending: list[tuple[Path, str]] = []
     for result_path in sorted(results_dir.glob("r*.json")):
         try:
             result_data = json.loads(result_path.read_text(encoding="utf-8"))
@@ -688,15 +896,48 @@ def run_summary_stage(
             skipped += 1
             continue
 
-        logger.info("model_summary: generating summary for %s (%s)", model_id, result_path.name)
-        entry = generate_summary_for_run(result_path, summary_cfg, max_transcripts, cohort_stats=cohort)
-        if entry is None:
-            failed += 1
-            continue
-        models[model_id] = entry
-        # Persist after each model so a crash/interrupt leaves progress on disk.
-        _atomic_write_json(cache_path, cache)
-        generated += 1
+        pending.append((result_path, model_id))
+
+    workers = (
+        len(pending)
+        if pending and max_workers <= 0
+        else max(1, min(max_workers, len(pending))) if pending
+        else 1
+    )
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="model-summary") as pool:
+        futures = {}
+        for result_path, model_id in pending:
+            logger.info("model_summary: queueing %s (%s)", model_id, result_path.name)
+            future = pool.submit(
+                generate_summary_for_run,
+                result_path,
+                summary_cfg,
+                max_transcripts,
+                cohort,
+            )
+            futures[future] = model_id
+
+        for future in as_completed(futures):
+            model_id = futures[future]
+            try:
+                entry = future.result()
+            except Exception:
+                logger.exception("model_summary: unexpected failure for %s", model_id)
+                entry = None
+            if entry is None:
+                failed += 1
+                continue
+            models[model_id] = entry
+            # Only the coordinator writes, so concurrent generations cannot race
+            # the atomic cache checkpoint.
+            _atomic_write_json(cache_path, cache)
+            generated += 1
+            logger.info(
+                "model_summary: completed %s (%d/%d generated)",
+                model_id,
+                generated,
+                len(pending),
+            )
 
     logger.info(
         "model_summary stage complete: %d generated, %d up-to-date, %d failed -> %s",

@@ -215,7 +215,7 @@ class EloResultsManager:
         rank_window: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Get comparisons filtered for TrueSkill solving.
+        Get comparisons filtered for rating solves.
 
         If rank_window is provided and elo_snapshot contains ratings,
         only comparisons between models within ±rank_window positions are included.
@@ -288,6 +288,7 @@ class EloResultsManager:
                     "last_computed": datetime.now(timezone.utc).isoformat(),
                     "total_comparisons": total_comparisons,
                     "models_ranked": len(model_ratings),
+                    "rating_solver": "soft-bradley-terry",
                 },
             }
 

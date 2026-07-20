@@ -1,4 +1,4 @@
-"""ELO ranking system for EQBench4 using TrueSkill-based pairwise comparisons."""
+"""ELO ranking system for EQBench4 pairwise comparisons."""
 
 from eqbench.ranking.config import (
     DEFAULT_ELO,
@@ -15,13 +15,11 @@ from eqbench.ranking.matchup_selection import (
     create_matchup_signature,
 )
 from eqbench.ranking.results_manager import EloResultsManager
-from eqbench.ranking.trueskill_solver import (
+from eqbench.ranking.soft_bt_solver import (
     compute_local_delta_percentile_bootstrap_ratings,
-    compute_nonlocal_percentile_bootstrap_ratings,
+    fit_soft_bt,
     normalize_elo_scores,
-    solve_with_trueskill,
-    solve_with_trueskill_direct,
-    solve_with_trueskill_library,
+    solve_with_soft_bt,
 )
 
 __all__ = [
@@ -34,12 +32,10 @@ __all__ = [
     "build_existing_matchup_set",
     # Results management
     "EloResultsManager",
-    # TrueSkill solver
+    # Rating solver
     "compute_local_delta_percentile_bootstrap_ratings",
-    "compute_nonlocal_percentile_bootstrap_ratings",
-    "solve_with_trueskill",
-    "solve_with_trueskill_direct",
-    "solve_with_trueskill_library",
+    "fit_soft_bt",
+    "solve_with_soft_bt",
     "normalize_elo_scores",
     # ELO runner
     "run_elo_analysis",

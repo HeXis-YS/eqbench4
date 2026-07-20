@@ -27,12 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 from eqbench.analysis.judge_bias import write_judge_bias_report  # noqa: E402
-from eqbench.ranking.config import (  # noqa: E402
-    TRUESKILL_EXPANSION_MODE,
-    TRUESKILL_NUM_TRIALS_FINAL,
-    WIN_MARGIN_BIN_SIZE,
-)
-from eqbench.ranking.trueskill_solver import solve_with_trueskill  # noqa: E402
+from eqbench.ranking.soft_bt_solver import solve_with_soft_bt  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -109,7 +104,7 @@ def merge_display_dims(raw: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Pairwise "abilities" — per-dimension TrueSkill scores from the ELO comparisons.
+# Pairwise abilities: per-dimension soft Bradley--Terry scores.
 # Leaderboard values are global per-dimension ratings, min-max normalized to 1-10
 # within each ability column. Transcript item values still use sparse direct
 # neighbour-relative pairwise evidence.
@@ -185,14 +180,8 @@ def build_dimension_solver_comparisons(
     ability_keys,
     comps_by_dim: dict,
     seen: set,
-    center_within_judgment: bool = False,
 ):
-    """Build one-dimension comparison records for TrueSkill solves.
-
-    When center_within_judgment=True, subtract the mean signed margin across
-    ability dimensions for each judge/direction. This removes the overall-winner
-    halo and leaves "this dimension stood out relative to the whole judgment".
-    """
+    """Build one softBT comparison record per judged ability dimension."""
     for comp in run.get("__pairwise__", []) or []:
         pair = comp.get("pair", {}) or {}
         ma, mb = pair.get("model_a"), pair.get("model_b")
@@ -225,18 +214,13 @@ def build_dimension_solver_comparisons(
                     pluses if winner == ma else (-pluses if winner == mb else 0)
                 )
 
-            row_mean = (
-                sum(signed_for_model_a.values()) / len(ability_keys)
-                if center_within_judgment and ability_keys else 0.0
-            )
             for dim, signed_margin in signed_for_model_a.items():
-                centered_margin = signed_margin - row_mean
                 comps_by_dim.setdefault(dim, []).append({
                     "scenario_id": scenario_id,
                     "iteration_index": iter_idx,
                     "pair": {"model_a": ma, "model_b": mb},
                     "aggregated": {
-                        "fraction_for_model_a": signed_margin_to_fraction(centered_margin),
+                        "fraction_for_model_a": signed_margin_to_fraction(signed_margin),
                     },
                 })
 
@@ -256,21 +240,16 @@ def minmax_1_10(values: dict) -> dict:
 
 
 def build_dimension_elo_abilities(models: "list[dict]", comps_by_dim: dict, ability_keys) -> dict:
-    """Solve a global TrueSkill leaderboard per ability and normalize each to 1-10."""
+    """Solve a global softBT leaderboard per ability and normalize each to 1-10."""
     all_models = [m["model"] for m in models]
     out = {model: {"abilities": {}, "ability_elos": {}, "ability_ranks": {}} for model in all_models}
     for dim in ability_keys:
         comps = comps_by_dim.get(dim, [])
         if not comps:
             continue
-        ratings = solve_with_trueskill(
+        ratings = solve_with_soft_bt(
             all_models=all_models,
             comparisons=comps,
-            bin_size=WIN_MARGIN_BIN_SIZE,
-            use_fixed_initial_ratings=True,
-            return_sigma=False,
-            num_trials=TRUESKILL_NUM_TRIALS_FINAL,
-            expansion_mode=TRUESKILL_EXPANSION_MODE,
         )
         ratings = dict(ratings)
         scores = minmax_1_10(ratings)
@@ -394,7 +373,7 @@ def _balanced_abilities_for_order(order: list, acc: dict, ability_keys, window=A
 
 
 def attach_abilities(models: "list[dict]", modes: dict, default_mode: str = "absolute"):
-    """Attach all prototype ability modes to leaderboard rows."""
+    """Attach exported ability modes to leaderboard rows."""
     for m in models:
         model_modes = {}
         for mode_key, mode_data in modes.items():
@@ -416,138 +395,6 @@ def attach_abilities(models: "list[dict]", modes: dict, default_mode: str = "abs
             m["ability_elos"] = default_vals["elos"]
         if default_vals.get("ranks"):
             m["ability_ranks"] = default_vals["ranks"]
-
-
-def populate_fixed_blend_modes(models: "list[dict]", modes: dict, ability_keys):
-    """Materialize fixed blend modes into the exported payload."""
-    model_names = [m["model"] for m in models]
-    normalized = {}
-    for mode_key, mode_data in modes.items():
-        by_model = mode_data.get("models", {}) or {}
-        if not by_model:
-            continue
-        normalized[mode_key] = {name: {} for name in model_names}
-        for dim in ability_keys:
-            raw = {
-                name: (by_model.get(name, {}).get("abilities", {}) or {}).get(dim)
-                for name in model_names
-            }
-            vals = [v for v in raw.values() if isinstance(v, (int, float))]
-            scale = mode_data.get("scale", "")
-            lo, hi = (min(vals), max(vals)) if vals else (ABILITY_SCALE_MIN, ABILITY_SCALE_MAX)
-            for name, value in raw.items():
-                if not isinstance(value, (int, float)):
-                    continue
-                if "minmax-0-10" in scale or "minmax-1-10" in scale:
-                    normalized[mode_key][name][dim] = value
-                elif hi > lo:
-                    normalized[mode_key][name][dim] = (
-                        ABILITY_SCALE_MIN
-                        + (value - lo) / (hi - lo) * (ABILITY_SCALE_MAX - ABILITY_SCALE_MIN)
-                    )
-                else:
-                    normalized[mode_key][name][dim] = ABILITY_SCALE_MID
-
-    for mode_key, mode_data in modes.items():
-        blend = mode_data.get("blend")
-        if not blend or len(blend) != 2:
-            continue
-        left, right = blend
-        if left not in normalized or right not in normalized:
-            continue
-        weight = float(mode_data.get("blend_default", 0.5))
-        out = {}
-        for name in model_names:
-            vals = {}
-            for dim in ability_keys:
-                lv = normalized[left].get(name, {}).get(dim)
-                rv = normalized[right].get(name, {}).get(dim)
-                if lv is None and rv is None:
-                    continue
-                if lv is None:
-                    lv = rv
-                if rv is None:
-                    rv = lv
-                vals[dim] = round(lv * (1.0 - weight) + rv * weight, 2)
-            if vals:
-                out[name] = {"abilities": vals}
-        mode_data["models"] = out
-
-
-def populate_anchored_modes(models: "list[dict]", modes: dict, ability_keys):
-    """Materialize Elo-anchored source-residual modes into the exported payload."""
-    model_names = [m["model"] for m in models]
-    by_name = {m["model"]: m for m in models}
-    normalized = {}
-    for mode_key, mode_data in modes.items():
-        by_model = mode_data.get("models", {}) or {}
-        if not by_model:
-            continue
-        normalized[mode_key] = {name: {} for name in model_names}
-        for dim in ability_keys:
-            raw = {
-                name: (by_model.get(name, {}).get("abilities", {}) or {}).get(dim)
-                for name in model_names
-            }
-            vals = [v for v in raw.values() if isinstance(v, (int, float))]
-            scale = mode_data.get("scale", "")
-            lo, hi = (min(vals), max(vals)) if vals else (ABILITY_SCALE_MIN, ABILITY_SCALE_MAX)
-            for name, value in raw.items():
-                if not isinstance(value, (int, float)):
-                    continue
-                if "minmax-0-10" in scale or "minmax-1-10" in scale:
-                    normalized[mode_key][name][dim] = value
-                elif hi > lo:
-                    normalized[mode_key][name][dim] = (
-                        ABILITY_SCALE_MIN
-                        + (value - lo) / (hi - lo) * (ABILITY_SCALE_MAX - ABILITY_SCALE_MIN)
-                    )
-                else:
-                    normalized[mode_key][name][dim] = ABILITY_SCALE_MID
-
-    for mode_key, mode_data in modes.items():
-        source = mode_data.get("anchored_source")
-        if not source or source not in normalized:
-            continue
-        lam = float(mode_data.get("lambda_default", 100))
-        raw_by_model = {}
-        for name in model_names:
-            source_vals = [
-                normalized[source].get(name, {}).get(dim)
-                for dim in ability_keys
-            ]
-            source_vals = [v for v in source_vals if isinstance(v, (int, float))]
-            elo = by_name.get(name, {}).get("elo")
-            if not source_vals or not isinstance(elo, (int, float)):
-                continue
-            source_mean = sum(source_vals) / len(source_vals)
-            raw_by_model[name] = {}
-            for dim in ability_keys:
-                value = normalized[source].get(name, {}).get(dim)
-                if isinstance(value, (int, float)):
-                    raw_by_model[name][dim] = elo + lam * (value - source_mean)
-
-        out = {}
-        for dim in ability_keys:
-            vals = [
-                raw_by_model.get(name, {}).get(dim)
-                for name in model_names
-            ]
-            vals = [v for v in vals if isinstance(v, (int, float))]
-            lo, hi = (min(vals), max(vals)) if vals else (ABILITY_SCALE_MIN, ABILITY_SCALE_MAX)
-            for name in model_names:
-                value = raw_by_model.get(name, {}).get(dim)
-                if not isinstance(value, (int, float)):
-                    continue
-                out.setdefault(name, {"abilities": {}})
-                out[name]["abilities"][dim] = round(
-                    (
-                        ABILITY_SCALE_MIN
-                        + (value - lo) / (hi - lo) * (ABILITY_SCALE_MAX - ABILITY_SCALE_MIN)
-                    ) if hi > lo else ABILITY_SCALE_MID,
-                    2,
-                )
-        mode_data["models"] = out
 
 
 def build_item_abilities(models: "list[dict]", item_acc: dict, ability_keys) -> dict:
@@ -907,7 +754,6 @@ def main():
     print("1/4 Accumulating pairwise ability scores ...")
     pw_acc, pw_item_acc, pw_seen = {}, {}, set()
     dim_solver_comps_abs, dim_solver_seen_abs = {}, set()
-    dim_solver_comps_halo, dim_solver_seen_halo = {}, set()
     for path in sorted(results_dir.glob("r*.json")):
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -916,11 +762,6 @@ def main():
             accumulate_pairwise(data[run_id], ability_keys, pw_acc, pw_seen, pw_item_acc)
             build_dimension_solver_comparisons(
                 data[run_id], ability_keys, dim_solver_comps_abs, dim_solver_seen_abs,
-                center_within_judgment=False,
-            )
-            build_dimension_solver_comparisons(
-                data[run_id], ability_keys, dim_solver_comps_halo, dim_solver_seen_halo,
-                center_within_judgment=True,
             )
 
     models_for_items = build_elo_order(results_dir)
@@ -945,67 +786,12 @@ def main():
     ability_modes = {
         "absolute": {
             "label": "Ability",
-            "description": "Per-dimension pairwise TrueSkill score, min-max normalized to 1-10 within each ability column.",
-            "scale": "per-dimension-trueskill-minmax-1-10",
+            "description": "Independent per-dimension soft Bradley-Terry rating from the pairwise margin outcomes, min-max normalized to 1-10 within each ability column.",
+            "scale": "per-dimension-soft-bt-minmax-1-10",
             "models": build_dimension_elo_abilities(models, dim_solver_comps_abs, ability_keys),
         },
-        "fingerprint": {
-            "label": "Fingerprint",
-            "description": "Halo-centered per-dimension TrueSkill score. Removes each judgment's overall winner signal before solving, then min-max normalizes each ability column to 1-10.",
-            "scale": "halo-centered-per-dimension-trueskill-minmax-1-10",
-            "models": build_dimension_elo_abilities(models, dim_solver_comps_halo, ability_keys),
-        },
-        "neighbour": {
-            "label": "Vs neighbours",
-            "description": "Direct signed pairwise margin against nearby Elo neighbours, balanced by rank distance. Positive means better than neighbours on that ability.",
-            "scale": "neighbour-relative-signed-margin",
-            "models": _balanced_abilities_for_order([m["model"] for m in models], pw_acc, ability_keys),
-        },
-        "fingerprint_neighbour_blend": {
-            "label": "Fingerprint + neighbours",
-            "description": "Slider blend of halo-centered fingerprint and neighbour-relative scores. Neighbour scores are min-max normalized to 1-10 within each ability column before blending.",
-            "scale": "blend-minmax-1-10",
-            "blend": ["fingerprint", "neighbour"],
-            "blend_labels": ["Fingerprint", "Vs neighbours"],
-            "models": {},
-        },
-        "absolute_fingerprint_blend": {
-            "label": "Ability + fingerprint",
-            "description": "A fixed blend of per-dimension pairwise TrueSkill ability and halo-centered fingerprint scores: 75% ability, 25% fingerprint. Both inputs are on the same 1-10 column-normalized scale.",
-            "scale": "blend-minmax-1-10",
-            "blend": ["absolute", "fingerprint"],
-            "blend_labels": ["Ability", "Fingerprint"],
-            "blend_default": 0.25,
-            "models": {},
-        },
-        "elo_anchored_fingerprint": {
-            "label": "Elo-anchored fingerprint",
-            "description": "Overall Elo plus a lambda-scaled, model-centered fingerprint residual, then min-max normalized to 1-10 within each ability column. Before normalization, each model's average across abilities equals its leaderboard Elo.",
-            "scale": "elo-anchored-fingerprint-minmax-1-10",
-            "anchored_source": "fingerprint",
-            "anchored_source_label": "Fingerprint",
-            "lambda_default": 35,
-            "lambda_min": 0,
-            "lambda_max": 250,
-            "lambda_step": 5,
-            "models": {},
-        },
-        "elo_anchored_neighbour": {
-            "label": "Elo-anchored neighbours",
-            "description": "Overall Elo plus a lambda-scaled, model-centered neighbour-relative residual, then min-max normalized to 1-10 within each ability column. Before normalization, each model's average across abilities equals its leaderboard Elo.",
-            "scale": "elo-anchored-neighbour-minmax-1-10",
-            "anchored_source": "neighbour",
-            "anchored_source_label": "Vs neighbours",
-            "lambda_default": 50,
-            "lambda_min": 0,
-            "lambda_max": 250,
-            "lambda_step": 5,
-            "models": {},
-        },
     }
-    default_ability_mode = "elo_anchored_fingerprint"
-    populate_fixed_blend_modes(models, ability_modes, ability_keys)
-    populate_anchored_modes(models, ability_modes, ability_keys)
+    default_ability_mode = "absolute"
     attach_abilities(models, ability_modes, default_ability_mode)
 
     payload = {

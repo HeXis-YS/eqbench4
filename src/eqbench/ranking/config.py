@@ -1,28 +1,15 @@
-"""Configuration constants for ELO/TrueSkill ranking system."""
+"""Configuration constants for the EQBench rating system."""
 
 from __future__ import annotations
 
 import random
 from typing import Dict, List, Optional, Tuple, Union
 
-# TrueSkill parameters (matching creative-writing bench scale)
+# Bradley--Terry ratings use the conventional Elo logistic scale.
 DEFAULT_ELO: float = 1200.0
-TRUESKILL_SIGMA: float = DEFAULT_ELO / 3  # 400.0
-TRUESKILL_BETA: float = TRUESKILL_SIGMA / 2  # 200.0
-TRUESKILL_TAU: float = TRUESKILL_SIGMA / 100  # 4.0
-
-# Win margin binning
-WIN_MARGIN_BIN_SIZE: int = 20
-WIN_MARGIN_BIN_SIZE_FOR_CI: int = 3
-TRUESKILL_EXPANSION_MODE: str = "base3-margin6"
-
-# Multi-trial shuffle averaging for TrueSkill's sequential updates.
-TRUESKILL_NUM_TRIALS: int = 500       # Default for interim/ladder-traversal solves
-TRUESKILL_NUM_TRIALS_FINAL: int = 500  # Baseline solve for final bootstrap centering
-TRUESKILL_SOLVER_JOBS: int = 16       # Parallel shuffle-trial workers
-TRUESKILL_BOOTSTRAP_RESAMPLES: int = 200
-TRUESKILL_BOOTSTRAP_SOLVER_TRIALS: int = 500
-TRUESKILL_BOOTSTRAP_JOBS: int = 16
+SOFT_BT_L2: float = 1e-6
+RATING_BOOTSTRAP_RESAMPLES: int = 200
+RATING_BOOTSTRAP_JOBS: int = 16
 LOCAL_DELTA_CI_RADIUS: int = 3
 
 def _load_pairwise_dimensions() -> List[str]:

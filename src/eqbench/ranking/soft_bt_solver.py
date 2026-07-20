@@ -1,7 +1,7 @@
 """Bradley--Terry ratings fitted directly to fractional comparison outcomes.
 
-Unlike the TrueSkill path, this solver does not turn a comparison fraction into
-pseudo wins.  A result of 0.62 contributes ``0.62 * log(p) + 0.38 *
+The solver consumes the comparison fraction without turning it into pseudo
+wins. A result of 0.62 contributes ``0.62 * log(p) + 0.38 *
 log(1-p)`` to the likelihood, where ``p`` is the fitted probability that model
 A beats model B.
 
@@ -13,13 +13,26 @@ is both fast and easier to deploy than adding a numerical-computing dependency.
 from __future__ import annotations
 
 import math
+import random
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from eqbench.ranking.config import DEFAULT_ELO
+from eqbench.ranking.config import (
+    DEFAULT_ANCHOR_MODELS,
+    DEFAULT_ELO,
+    LOCAL_DELTA_CI_RADIUS,
+    RATING_BOOTSTRAP_JOBS,
+    RATING_BOOTSTRAP_RESAMPLES,
+    SOFT_BT_L2,
+)
 
 
 BT_ELO_SCALE = 400.0 / math.log(10.0)
+_BOOTSTRAP_MODELS: List[str] = []
+_BOOTSTRAP_OUTCOMES_BY_PAIR: Dict[Tuple[str, str], List["SoftOutcome"]] = {}
+_BOOTSTRAP_L2 = SOFT_BT_L2
 
 
 @dataclass(frozen=True)
@@ -150,7 +163,7 @@ def fit_soft_bt(
     comparisons: Optional[Iterable[Dict[str, Any]]] = None,
     *,
     outcomes: Optional[Sequence[SoftOutcome]] = None,
-    l2: float = 1e-6,
+    l2: float = SOFT_BT_L2,
     max_iterations: int = 100,
     tolerance: float = 1e-10,
     robust_covariance: bool = False,
@@ -278,3 +291,163 @@ def gap_standard_error(fit: SoftBTFit, model_a: str, model_b: str) -> float:
         - 2.0 * fit.covariance[model_a][model_b]
     )
     return math.sqrt(max(0.0, variance))
+
+
+def solve_with_soft_bt(
+    all_models: Sequence[str],
+    comparisons: Iterable[Dict[str, Any]],
+    *,
+    l2: float = SOFT_BT_L2,
+) -> Dict[str, float]:
+    """Return deterministic soft Bradley--Terry Elo ratings."""
+    return fit_soft_bt(all_models, comparisons=comparisons, l2=l2).ratings
+
+
+def normalize_elo_scores(
+    raw_scores: Dict[str, float],
+    anchor_models: Optional[Dict[str, float]] = None,
+) -> Dict[str, float]:
+    """Linearly map raw ratings to fixed anchor-model target scores."""
+    anchors = DEFAULT_ANCHOR_MODELS if anchor_models is None else anchor_models
+    valid = {
+        model: target
+        for model, target in anchors.items()
+        if model in raw_scores and isinstance(raw_scores.get(model), (int, float))
+    }
+    if len(valid) < 2:
+        return dict(raw_scores)
+    (model_a, target_a), (model_b, target_b) = list(valid.items())[:2]
+    raw_a, raw_b = raw_scores[model_a], raw_scores[model_b]
+    scale = 1.0 if abs(raw_a - raw_b) < 1e-6 else (target_a - target_b) / (raw_a - raw_b)
+    shift = target_a - scale * raw_a
+    return {
+        model: score * scale + shift if isinstance(score, (int, float)) else score
+        for model, score in raw_scores.items()
+    }
+
+
+def _percentile(values: Sequence[float], probability: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    position = (len(ordered) - 1) * probability
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    fraction = position - lower
+    return ordered[lower] * (1.0 - fraction) + ordered[upper] * fraction
+
+
+def _group_outcomes_by_pair(
+    outcomes: Sequence[SoftOutcome],
+) -> Dict[Tuple[str, str], List[SoftOutcome]]:
+    grouped: Dict[Tuple[str, str], List[SoftOutcome]] = defaultdict(list)
+    for outcome in outcomes:
+        grouped[(outcome.model_a, outcome.model_b)].append(outcome)
+    return dict(grouped)
+
+
+def _init_bootstrap_worker(
+    models: List[str],
+    outcomes_by_pair: Dict[Tuple[str, str], List[SoftOutcome]],
+    l2: float,
+) -> None:
+    global _BOOTSTRAP_MODELS, _BOOTSTRAP_OUTCOMES_BY_PAIR, _BOOTSTRAP_L2
+    _BOOTSTRAP_MODELS = models
+    _BOOTSTRAP_OUTCOMES_BY_PAIR = outcomes_by_pair
+    _BOOTSTRAP_L2 = l2
+
+
+def _bootstrap_once(payload: Tuple[int, int]) -> Tuple[int, Dict[str, float]]:
+    sample_idx, seed = payload
+    rng = random.Random(seed)
+    sampled: List[SoftOutcome] = []
+    for pair in sorted(_BOOTSTRAP_OUTCOMES_BY_PAIR):
+        stratum = _BOOTSTRAP_OUTCOMES_BY_PAIR[pair]
+        sampled.extend(rng.choice(stratum) for _ in range(len(stratum)))
+    fit = fit_soft_bt(_BOOTSTRAP_MODELS, outcomes=sampled, l2=_BOOTSTRAP_L2)
+    return sample_idx, fit.ratings
+
+
+def compute_local_delta_percentile_bootstrap_ratings(
+    all_models: Sequence[str],
+    comparisons: Iterable[Dict[str, Any]],
+    *,
+    n_bootstrap: int = RATING_BOOTSTRAP_RESAMPLES,
+    bootstrap_jobs: int = RATING_BOOTSTRAP_JOBS,
+    seed: int = 12345,
+    neighbor_radius: int = LOCAL_DELTA_CI_RADIUS,
+    l2: float = SOFT_BT_L2,
+) -> Dict[str, Dict[str, float]]:
+    """Fit softBT and estimate local-neighbour uncertainty by item bootstrap.
+
+    Resampling remains stratified by model pair, preserving the established CI
+    interpretation. Each model's interval describes perturbation of its mean
+    rating gap to a fixed window of nearby baseline-ranked models.
+    """
+    if n_bootstrap <= 0:
+        raise ValueError("n_bootstrap must be positive")
+    if bootstrap_jobs <= 0:
+        raise ValueError("bootstrap_jobs must be positive")
+    if neighbor_radius < 0:
+        raise ValueError("neighbor_radius must be non-negative")
+    models = list(dict.fromkeys(all_models))
+    outcomes = outcomes_from_comparisons(comparisons)
+    baseline = fit_soft_bt(models, outcomes=outcomes, l2=l2).ratings
+    ordered = sorted(models, key=lambda model: baseline.get(model, DEFAULT_ELO), reverse=True)
+    outcomes_by_pair = _group_outcomes_by_pair(outcomes)
+    jobs = [(sample_idx, seed + sample_idx * 1009) for sample_idx in range(n_bootstrap)]
+
+    samples: List[Tuple[int, Dict[str, float]]] = []
+    if bootstrap_jobs > 1 and n_bootstrap > 1:
+        with ProcessPoolExecutor(
+            max_workers=min(bootstrap_jobs, n_bootstrap),
+            initializer=_init_bootstrap_worker,
+            initargs=(models, outcomes_by_pair, l2),
+        ) as pool:
+            futures = [pool.submit(_bootstrap_once, job) for job in jobs]
+            for future in as_completed(futures):
+                samples.append(future.result())
+    else:
+        _init_bootstrap_worker(models, outcomes_by_pair, l2)
+        samples = [_bootstrap_once(job) for job in jobs]
+    sample_ratings = [ratings for _, ratings in sorted(samples, key=lambda item: item[0])]
+
+    final: Dict[str, Dict[str, float]] = {}
+    for rank_idx, model in enumerate(ordered):
+        neighbours = [
+            ordered[idx]
+            for idx in range(rank_idx - neighbor_radius, rank_idx + neighbor_radius + 1)
+            if idx != rank_idx and 0 <= idx < len(ordered)
+        ]
+        base = baseline.get(model, DEFAULT_ELO)
+        if not neighbours or not sample_ratings:
+            errors = [0.0]
+        else:
+            base_delta = sum(base - baseline[neighbour] for neighbour in neighbours) / len(neighbours)
+            errors = [
+                sum(sample[model] - sample[neighbour] for neighbour in neighbours) / len(neighbours)
+                - base_delta
+                for sample in sample_ratings
+            ]
+        mean_error = sum(errors) / len(errors)
+        sd = (
+            math.sqrt(sum((error - mean_error) ** 2 for error in errors) / (len(errors) - 1))
+            if len(errors) > 1
+            else 0.0
+        )
+        final[model] = {
+            "elo": base,
+            "ci_low": base + _percentile(errors, 0.025),
+            "ci_high": base + _percentile(errors, 0.975),
+            "sigma": sd,
+            "bootstrap_mean": base + mean_error,
+            "bootstrap_sd": sd,
+            "bootstrap_center_offset": mean_error,
+            "base_elo": base,
+            "n_bootstrap": float(len(errors)),
+            "local_delta_radius": float(neighbor_radius),
+            "local_delta_neighbors": float(len(neighbours)),
+        }
+    return final

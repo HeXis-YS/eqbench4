@@ -1,4 +1,4 @@
-"""Main ELO orchestration for EQBench4 using TrueSkill-based pairwise comparisons."""
+"""Main ELO orchestration for EQBench4 pairwise comparisons."""
 
 from __future__ import annotations
 
@@ -13,14 +13,9 @@ from eqbench.ranking.config import (
     DEFAULT_ELO,
     LOCAL_DELTA_CI_RADIUS,
     MAX_STAGE_LOOPS,
+    RATING_BOOTSTRAP_JOBS,
+    RATING_BOOTSTRAP_RESAMPLES,
     SAMPLING_SCHEDULE,
-    TRUESKILL_BOOTSTRAP_JOBS,
-    TRUESKILL_BOOTSTRAP_RESAMPLES,
-    TRUESKILL_BOOTSTRAP_SOLVER_TRIALS,
-    TRUESKILL_EXPANSION_MODE,
-    TRUESKILL_NUM_TRIALS_FINAL,
-    TRUESKILL_SIGMA,
-    WIN_MARGIN_BIN_SIZE,
 )
 from eqbench.ranking.matchup_selection import (
     _pick_matchups,
@@ -30,10 +25,10 @@ from eqbench.ranking.matchup_selection import (
 )
 from eqbench.ranking.pairwise_judging import run_pairwise_comparisons_parallel
 from eqbench.ranking.results_manager import EloResultsManager
-from eqbench.ranking.trueskill_solver import (
+from eqbench.ranking.soft_bt_solver import (
     compute_local_delta_percentile_bootstrap_ratings,
     normalize_elo_scores,
-    solve_with_trueskill,
+    solve_with_soft_bt,
 )
 
 logger = logging.getLogger(__name__)
@@ -335,8 +330,7 @@ def run_elo_analysis(
             if error_count > 0:
                 logger.warning(f"[ELO] {error_count} of {len(round_comparisons)} comparisons had errors")
 
-            # Re-solve ratings (always use full comparison set — shuffle
-            # averaging in the solver handles ordering bias)
+            # Re-solve ratings using the full comparison set.
             comps_for_solver = manager.get_comparisons_for_solver(None, None)
             # Add new comparisons that haven't been saved yet
             new_valid = [c for c in new_comparisons if "error" not in c]
@@ -348,16 +342,13 @@ def run_elo_analysis(
             )
 
             if not comps_for_solver:
-                logger.warning("[ELO] No comparisons to solve - skipping TrueSkill update")
+                logger.warning("[ELO] No comparisons to solve - skipping rating update")
 
             if comps_for_solver:
                 models_in_solve = _models_in_comparisons(comps_for_solver)
-                new_ratings = solve_with_trueskill(
+                new_ratings = solve_with_soft_bt(
                     all_models=list(models_in_solve),
                     comparisons=comps_for_solver,
-                    bin_size=WIN_MARGIN_BIN_SIZE,
-                    use_fixed_initial_ratings=True,
-                    expansion_mode=TRUESKILL_EXPANSION_MODE,
                 )
                 elo_snapshot.update(new_ratings)
 
@@ -415,12 +406,8 @@ def run_elo_analysis(
             bootstrap_ratings = compute_local_delta_percentile_bootstrap_ratings(
                 all_models=all_models,
                 comparisons=final_comparisons,
-                bin_size=WIN_MARGIN_BIN_SIZE,
-                base_num_trials=TRUESKILL_NUM_TRIALS_FINAL,
-                bootstrap_num_trials=TRUESKILL_BOOTSTRAP_SOLVER_TRIALS,
-                n_bootstrap=TRUESKILL_BOOTSTRAP_RESAMPLES,
-                bootstrap_jobs=TRUESKILL_BOOTSTRAP_JOBS,
-                expansion_mode=TRUESKILL_EXPANSION_MODE,
+                n_bootstrap=RATING_BOOTSTRAP_RESAMPLES,
+                bootstrap_jobs=RATING_BOOTSTRAP_JOBS,
             )
 
             mu_map = {model: data["elo"] for model, data in bootstrap_ratings.items()}
@@ -432,7 +419,7 @@ def run_elo_analysis(
             for model in all_models:
                 data = bootstrap_ratings.get(model, {})
                 mu = data.get("elo", DEFAULT_ELO)
-                sigma = data.get("sigma", TRUESKILL_SIGMA)
+                sigma = data.get("sigma", 0.0)
                 mu_norm = normalized.get(model, DEFAULT_ELO)
                 ci_low = data.get("ci_low", mu)
                 ci_high = data.get("ci_high", mu)
@@ -451,6 +438,7 @@ def run_elo_analysis(
                     ),
                     "base_elo": round(data.get("base_elo", mu), 2),
                     "n_bootstrap": int(data.get("n_bootstrap", 0)),
+                    "rating_method": "soft-bradley-terry",
                     "ci_method": f"local-average-delta percentile r{LOCAL_DELTA_CI_RADIUS}",
                     "local_delta_radius": int(data.get("local_delta_radius", 0)),
                     "local_delta_neighbors": int(data.get("local_delta_neighbors", 0)),
@@ -524,12 +512,8 @@ def compute_elo_only(
     bootstrap_ratings = compute_local_delta_percentile_bootstrap_ratings(
         all_models=all_models,
         comparisons=comparisons,
-        bin_size=WIN_MARGIN_BIN_SIZE,
-        base_num_trials=TRUESKILL_NUM_TRIALS_FINAL,
-        bootstrap_num_trials=TRUESKILL_BOOTSTRAP_SOLVER_TRIALS,
-        n_bootstrap=TRUESKILL_BOOTSTRAP_RESAMPLES,
-        bootstrap_jobs=TRUESKILL_BOOTSTRAP_JOBS,
-        expansion_mode=TRUESKILL_EXPANSION_MODE,
+        n_bootstrap=RATING_BOOTSTRAP_RESAMPLES,
+        bootstrap_jobs=RATING_BOOTSTRAP_JOBS,
     )
     mu_map = {model: data["elo"] for model, data in bootstrap_ratings.items()}
 
@@ -541,7 +525,7 @@ def compute_elo_only(
     for model in all_models:
         data = bootstrap_ratings.get(model, {})
         mu = data.get("elo", DEFAULT_ELO)
-        sigma = data.get("sigma", TRUESKILL_SIGMA)
+        sigma = data.get("sigma", 0.0)
         mu_norm = normalized.get(model, DEFAULT_ELO)
         ci_low = data.get("ci_low", mu)
         ci_high = data.get("ci_high", mu)
@@ -560,6 +544,7 @@ def compute_elo_only(
             ),
             "base_elo": round(data.get("base_elo", mu), 2),
             "n_bootstrap": int(data.get("n_bootstrap", 0)),
+            "rating_method": "soft-bradley-terry",
             "ci_method": f"local-average-delta percentile r{LOCAL_DELTA_CI_RADIUS}",
             "local_delta_radius": int(data.get("local_delta_radius", 0)),
             "local_delta_neighbors": int(data.get("local_delta_neighbors", 0)),
