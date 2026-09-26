@@ -60,6 +60,28 @@ class APIError(Exception):
 
 
 BackendType = Literal["openrouter", "openai", "anthropic", "custom"]
+RequestRole = Literal["evaluated", "persona", "judge"]
+
+_ROLE_REASONING_EXCEPTIONS: dict[tuple[RequestRole, str], str] = {
+    ("persona", "google/gemini-3.1-pro-preview"): "minimal",
+    ("judge", "google/gemini-3.1-pro-preview"): "minimal",
+    ("judge", "openai/gpt-5.5"): "none",
+    ("judge", "claude-opus-4-6"): "none",
+    ("judge", "claude-opus-4-8"): "none",
+}
+
+
+def _resolve_reasoning_effort(
+    model: str,
+    request_role: RequestRole | None,
+    reasoning_effort: str | None,
+) -> str | None:
+    """Apply role-specific policy unless the caller supplied an override."""
+    if reasoning_effort is not None:
+        return reasoning_effort
+    if request_role is None:
+        return None
+    return _ROLE_REASONING_EXCEPTIONS.get((request_role, model))
 
 
 @dataclass
@@ -107,6 +129,7 @@ def get_completion(
     output_cost_per_million: float | None = None,
     anthropic_thinking: bool | dict[str, Any] = False,
     reasoning_effort: str | None = None,
+    request_role: RequestRole | None = None,
 ) -> str:
     """
     Get a completion from an LLM API with automatic retries.
@@ -153,6 +176,7 @@ def get_completion(
         output_cost_per_million=output_cost_per_million,
         anthropic_thinking=anthropic_thinking,
         reasoning_effort=reasoning_effort,
+        request_role=request_role,
     )
     return result.content
 
@@ -174,10 +198,17 @@ def get_completion_with_metadata(
     output_cost_per_million: float | None = None,
     anthropic_thinking: bool | dict[str, Any] = False,
     reasoning_effort: str | None = None,
+    request_role: RequestRole | None = None,
 ) -> CompletionResult:
     """Get a completion and return content with usage/cost metadata."""
     if not api_key:
         raise APIError(f"API key is missing for model {model}")
+
+    reasoning_effort = _resolve_reasoning_effort(
+        model=model,
+        request_role=request_role,
+        reasoning_effort=reasoning_effort,
+    )
 
     # Print messages for debugging
     #print(f"[get_completion] Model: {model}")
@@ -447,41 +478,25 @@ def _build_openai_request(
         "temperature": temperature,
     }
 
-    reasoning_config: dict[str, Any] | None = {"enabled": False}
-
-    if model == "openai/gpt-5.2":
-        logger.debug("gpt5.2 no reasoning")
-        reasoning_config = {"enabled": False}
-    if model == "openai/o3":
-        logger.debug("o3 low reasoning")
-        reasoning_config = {"effort": "low"}
-    if model == "google/gemini-3-pro-preview":
-        logger.debug("google/gemini-3-pro-preview minimal reasoning")
-        reasoning_config = {"effort": "minimal"}
-    if model == "google/gemini-3.1-pro-preview":
-        logger.debug("google/gemini-3.1-pro-preview minimal reasoning")
-        reasoning_config = {"effort": "minimal"}
-    if model == "google/gemini-3.5-flash":
-        logger.debug("google/gemini-3.5-flash minimal reasoning")
-        reasoning_config = {"effort": "minimal"}
-    
-    if model == "google/gemini-3-flash-preview":
-        logger.debug("google/gemini-3-flash-preview minimal reasoning")
-        reasoning_config = {"effort": "minimal"}
-    if model == "moonshotai/kimi-k2.5":
-        logger.debug("kimi-k2.5 no reasoning")
-        reasoning_config = {"enabled": False}
-
-    if model in _OPENROUTER_REASONING_REQUIRED:
-        reasoning_config = {"enabled": True}
+    # Omit reasoning controls by default so evaluated models use the provider's
+    # normal behavior. Persona/judge exceptions arrive via reasoning_effort.
+    reasoning_config: dict[str, Any] | None = None
 
     if reasoning_effort == "default":
         # Omit the field and let the provider/model choose its normal default.
         reasoning_config = None
     elif reasoning_effort is not None:
-        if reasoning_effort not in {"minimal", "low", "medium", "high"}:
+        if reasoning_effort not in {"none", "minimal", "low", "medium", "high"}:
             raise ValueError(f"Unsupported reasoning effort: {reasoning_effort}")
-        reasoning_config = {"effort": reasoning_effort}
+        # If OpenRouter has already reported that this model cannot disable
+        # reasoning, retain the low-reasoning intent without repeating a known
+        # invalid opt-out.
+        effective_effort = (
+            "minimal"
+            if reasoning_effort == "none" and model in _OPENROUTER_REASONING_REQUIRED
+            else reasoning_effort
+        )
+        reasoning_config = {"effort": effective_effort}
 
     if reasoning_config is not None:
         if "openrouter.ai" in base_url:

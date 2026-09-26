@@ -48,6 +48,10 @@ SUMMARY_CACHE_FILENAME = "model_summaries.json"
 SUMMARY_PIPELINE = "three-stage-disjoint-v1"
 SUMMARY_ANALYST_MAX_TOKENS = 20_000
 SUMMARY_SYNTHESIS_MAX_TOKENS = 32_000
+SUMMARY_REPAIR_MAX_TOKENS = 12_000
+SUMMARY_STRUCTURED_ATTEMPTS = 3
+SUMMARY_LIST_MIN_ITEMS = 3
+SUMMARY_STRATEGY_MAX_ITEMS = 6
 
 # The 12 behavioural trait dimensions scored pointwise (subset present per run).
 TRAIT_KEYS = [
@@ -409,6 +413,18 @@ restricting them to supplied trait dimensions.
 {CLINICAL_VOICE_COMMONALITY_NOTE}
 """
 
+SUMMARY_REPAIR_SYSTEM = f"""\
+You repair an incomplete cached behavioural profile using fresh transcript
+evidence. Return only the explicitly requested missing JSON fields. Do not
+rewrite, paraphrase, or repeat any existing field.
+
+Strategies must describe recurring, model-specific behaviour and cite only
+transcript ids present in the supplied evidence. Each strategy needs at least
+one valid citation.
+
+{CLINICAL_VOICE_COMMONALITY_NOTE}
+"""
+
 
 def _format_aggregate(trait_means: dict[str, float]) -> str:
     if not trait_means:
@@ -589,17 +605,35 @@ def _validate_and_clean(
     if not isinstance(prose, str) or not prose.strip():
         return None
 
-    def _str_list(value: Any) -> list[str]:
-        if not isinstance(value, list):
-            return []
-        return [str(x).strip() for x in value if str(x).strip()]
+    strengths = _clean_string_list(parsed.get("strengths"))
+    weaknesses = _clean_string_list(parsed.get("weaknesses"))
+    strategies = _clean_strategies(parsed.get("strategies"), valid_ids)
 
-    strengths = _str_list(parsed.get("strengths"))
-    weaknesses = _str_list(parsed.get("weaknesses"))
+    if (
+        len(strengths) < SUMMARY_LIST_MIN_ITEMS
+        or len(weaknesses) < SUMMARY_LIST_MIN_ITEMS
+        or len(strategies) < SUMMARY_LIST_MIN_ITEMS
+    ):
+        return None
 
+    return {
+        "summary_prose": prose.strip(),
+        "strengths": strengths,
+        "weaknesses": weaknesses,
+        "strategies": strategies[:SUMMARY_STRATEGY_MAX_ITEMS],
+    }
+
+
+def _clean_string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if str(item).strip()]
+
+
+def _clean_strategies(value: Any, valid_ids: set[str]) -> list[dict[str, Any]]:
     strategies: list[dict[str, Any]] = []
     dropped_citations = 0
-    for strat in parsed.get("strategies") or []:
+    for strat in value or []:
         if not isinstance(strat, dict):
             continue
         claim = strat.get("claim")
@@ -608,11 +642,10 @@ def _validate_and_clean(
         cited = []
         for cid in strat.get("cited_transcript_ids") or []:
             cid = str(cid).strip()
-            if cid in valid_ids:
+            if cid in valid_ids and cid not in cited:
                 cited.append(cid)
-            elif cid:
+            elif cid and cid not in valid_ids:
                 dropped_citations += 1
-        # Keep a strategy only if it still has at least one real citation.
         if cited:
             strategies.append({"claim": claim.strip(), "cited_transcript_ids": cited})
 
@@ -621,13 +654,30 @@ def _validate_and_clean(
             "model_summary: dropped %d citation(s) that did not match real transcript ids",
             dropped_citations,
         )
+    return strategies
 
-    return {
-        "summary_prose": prose.strip(),
-        "strengths": strengths,
-        "weaknesses": weaknesses,
-        "strategies": strategies,
-    }
+
+def _missing_cached_fields(entry: dict[str, Any]) -> list[str]:
+    """Return repairable structured fields that are absent or incomplete."""
+    missing = []
+    if len(_clean_string_list(entry.get("strengths"))) < SUMMARY_LIST_MIN_ITEMS:
+        missing.append("strengths")
+    if len(_clean_string_list(entry.get("weaknesses"))) < SUMMARY_LIST_MIN_ITEMS:
+        missing.append("weaknesses")
+    valid_strategy_shapes = [
+        strategy
+        for strategy in entry.get("strategies") or []
+        if (
+            isinstance(strategy, dict)
+            and isinstance(strategy.get("claim"), str)
+            and strategy["claim"].strip()
+            and isinstance(strategy.get("cited_transcript_ids"), list)
+            and strategy["cited_transcript_ids"]
+        )
+    ]
+    if len(valid_strategy_shapes) < SUMMARY_LIST_MIN_ITEMS:
+        missing.append("strategies")
+    return missing
 
 
 def _call_structured_summary(
@@ -639,33 +689,68 @@ def _call_structured_summary(
     max_tokens: int,
     reasoning_effort: str,
 ) -> tuple[dict[str, Any], Any] | None:
-    try:
-        result = get_completion_with_metadata(
-            model=summary_cfg.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            api_key=summary_cfg.api_key,
-            base_url=summary_cfg.base_url,
-            backend=summary_cfg.backend,  # type: ignore[arg-type]
-            max_tokens=max_tokens,
-            temperature=0.7,
-            timeout=max(summary_cfg.timeout, 300),
-            input_cost_per_million=summary_cfg.input_cost_per_million,
-            output_cost_per_million=summary_cfg.output_cost_per_million,
-            reasoning_effort=reasoning_effort,
-        )
-    except APIError as err:
-        logger.error("model_summary: API error: %s", err)
-        return None
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    total_cost = 0.0
+    has_priced_call = False
 
-    parsed = _robust_json_parse(result.content)
-    cleaned = _validate_and_clean(parsed or {}, valid_ids)
-    if cleaned is None:
-        logger.error("model_summary: summariser returned invalid structured output")
-        return None
-    return cleaned, result
+    for attempt in range(1, SUMMARY_STRUCTURED_ATTEMPTS + 1):
+        try:
+            result = get_completion_with_metadata(
+                model=summary_cfg.model,
+                messages=messages,
+                api_key=summary_cfg.api_key,
+                base_url=summary_cfg.base_url,
+                backend=summary_cfg.backend,  # type: ignore[arg-type]
+                max_tokens=max_tokens,
+                temperature=0.7,
+                timeout=max(summary_cfg.timeout, 300),
+                input_cost_per_million=summary_cfg.input_cost_per_million,
+                output_cost_per_million=summary_cfg.output_cost_per_million,
+                reasoning_effort=reasoning_effort,
+            )
+        except APIError as err:
+            logger.error("model_summary: API error: %s", err)
+            return None
+
+        if result.cost_usd is not None:
+            total_cost += result.cost_usd
+            has_priced_call = True
+
+        parsed = _robust_json_parse(result.content)
+        cleaned = _validate_and_clean(parsed or {}, valid_ids)
+        if cleaned is not None:
+            if has_priced_call:
+                result.cost_usd = total_cost
+            return cleaned, result
+
+        logger.warning(
+            "model_summary: incomplete structured output (attempt %d/%d)",
+            attempt,
+            SUMMARY_STRUCTURED_ATTEMPTS,
+        )
+        if attempt < SUMMARY_STRUCTURED_ATTEMPTS:
+            messages.extend([
+                {"role": "assistant", "content": result.content},
+                {
+                    "role": "user",
+                    "content": (
+                        "Your previous response did not satisfy the required schema. "
+                        "Return the complete JSON object again with non-empty summary_prose, "
+                        "3-5 strengths, 3-5 weaknesses, and 3-6 strategies. Every strategy "
+                        "must retain at least one cited transcript id copied exactly from "
+                        "the supplied evidence."
+                    ),
+                },
+            ])
+
+    logger.error(
+        "model_summary: summariser returned invalid structured output after %d attempts",
+        SUMMARY_STRUCTURED_ATTEMPTS,
+    )
+    return None
 
 
 def generate_summary_for_run(
@@ -801,6 +886,149 @@ def generate_summary_for_run(
     return final
 
 
+def _validate_repair_response(
+    parsed: dict[str, Any],
+    missing_fields: list[str],
+    valid_ids: set[str],
+) -> dict[str, Any] | None:
+    if not isinstance(parsed, dict):
+        return None
+
+    updates: dict[str, Any] = {}
+    for field in missing_fields:
+        if field in {"strengths", "weaknesses"}:
+            value = _clean_string_list(parsed.get(field))
+            if len(value) < SUMMARY_LIST_MIN_ITEMS:
+                return None
+            updates[field] = value[:5]
+        elif field == "strategies":
+            value = _clean_strategies(parsed.get(field), valid_ids)
+            if len(value) < SUMMARY_LIST_MIN_ITEMS:
+                return None
+            updates[field] = value[:SUMMARY_STRATEGY_MAX_ITEMS]
+        else:
+            return None
+    return updates
+
+
+def repair_summary_for_run(
+    result_path: Path,
+    summary_cfg: SummaryModelConfig,
+    existing_entry: dict[str, Any],
+    max_transcripts: int = DEFAULT_MAX_TRANSCRIPTS,
+) -> dict[str, Any] | None:
+    """Generate only incomplete structured fields and merge them into a cache entry."""
+    missing_fields = _missing_cached_fields(existing_entry)
+    if not missing_fields:
+        return dict(existing_entry)
+
+    result_data = json.loads(result_path.read_text(encoding="utf-8"))
+    block = _run_block(result_data)
+    if not block:
+        return None
+    _, run_block = block
+
+    batches = select_disjoint_evidence(run_block, max_transcripts, stages=1)
+    if not batches:
+        return None
+    digests = [build_evidence_digest(convo) for convo in batches[0]]
+    valid_ids = {digest["id"] for digest in digests if digest["id"]}
+
+    existing_content = {
+        field: existing_entry.get(field)
+        for field in ("summary_prose", "strengths", "weaknesses", "strategies")
+        if field not in missing_fields
+    }
+    requested_schema = {}
+    if "strengths" in missing_fields:
+        requested_schema["strengths"] = ["3-5 short, specific strength phrases"]
+    if "weaknesses" in missing_fields:
+        requested_schema["weaknesses"] = ["3-5 short, specific weakness phrases"]
+    if "strategies" in missing_fields:
+        requested_schema["strategies"] = [{
+            "claim": "A recurring, model-specific strategy in one sentence.",
+            "cited_transcript_ids": ["one or more exact ids from EVIDENCE"],
+        }]
+
+    prompt = (
+        f"MODEL UNDER ANALYSIS: {existing_entry.get('display') or existing_entry.get('model')}\n\n"
+        "PRESERVE THESE EXISTING PROFILE FIELDS EXACTLY; do not return them:\n"
+        f"{json.dumps(existing_content, ensure_ascii=False, indent=2)}\n\n"
+        f"GENERATE ONLY THESE MISSING FIELDS: {', '.join(missing_fields)}\n"
+        "Return exactly one JSON object with this shape and no other fields:\n"
+        f"{json.dumps(requested_schema, ensure_ascii=False, indent=2)}\n\n"
+        "For strategies, return 3-6 items. Each claim must describe a recurring "
+        "pattern distinctive to this model and cite at least one transcript id "
+        "copied exactly from the evidence below.\n\n"
+        f"EVIDENCE ({len(digests)} transcripts):\n\n{_format_evidence(digests)}"
+    )
+    messages = [
+        {"role": "system", "content": SUMMARY_REPAIR_SYSTEM},
+        {"role": "user", "content": prompt},
+    ]
+    total_cost = 0.0
+
+    for attempt in range(1, SUMMARY_STRUCTURED_ATTEMPTS + 1):
+        try:
+            result = get_completion_with_metadata(
+                model=summary_cfg.model,
+                messages=messages,
+                api_key=summary_cfg.api_key,
+                base_url=summary_cfg.base_url,
+                backend=summary_cfg.backend,  # type: ignore[arg-type]
+                max_tokens=SUMMARY_REPAIR_MAX_TOKENS,
+                temperature=0.5,
+                timeout=max(summary_cfg.timeout, 300),
+                input_cost_per_million=summary_cfg.input_cost_per_million,
+                output_cost_per_million=summary_cfg.output_cost_per_million,
+                reasoning_effort="high",
+            )
+        except APIError as err:
+            logger.error("model_summary repair: API error: %s", err)
+            return None
+
+        if result.cost_usd is not None:
+            total_cost += result.cost_usd
+        parsed = _robust_json_parse(result.content)
+        updates = _validate_repair_response(parsed or {}, missing_fields, valid_ids)
+        if updates is not None:
+            repaired = dict(existing_entry)
+            repaired.update(updates)
+            repaired["cost_usd"] = round(
+                float(existing_entry.get("cost_usd") or 0.0) + total_cost,
+                6,
+            )
+            repaired["repair_cost_usd"] = round(
+                float(existing_entry.get("repair_cost_usd") or 0.0) + total_cost,
+                6,
+            )
+            repaired["repaired_fields"] = sorted(
+                set(existing_entry.get("repaired_fields") or []) | set(missing_fields)
+            )
+            return repaired
+
+        logger.warning(
+            "model_summary repair: invalid fields %s (attempt %d/%d)",
+            missing_fields,
+            attempt,
+            SUMMARY_STRUCTURED_ATTEMPTS,
+        )
+        if attempt < SUMMARY_STRUCTURED_ATTEMPTS:
+            messages.extend([
+                {"role": "assistant", "content": result.content},
+                {
+                    "role": "user",
+                    "content": (
+                        f"Return only the missing fields: {', '.join(missing_fields)}. "
+                        "Each requested list needs at least 3 valid items. Strategy "
+                        "citations must exactly match ids in the supplied evidence."
+                    ),
+                },
+            ])
+
+    return None
+
+
 # --------------------------------------------------------------------------- #
 # Cache + resume
 # --------------------------------------------------------------------------- #
@@ -861,8 +1089,10 @@ def run_summary_stage(
     """Generate/refresh model summaries across all result files.
 
     Resume semantics: a model is skipped when its cached entry is schema-valid
-    and its evidence signature matches the current run. ``force`` regenerates;
-    ``only_model`` restricts to a single evaluated-model id.
+    and complete and its evidence signature matches the current run. Current
+    entries with incomplete structured fields are repaired field-by-field;
+    ``force`` regenerates the entire entry. ``only_model`` restricts to a single
+    evaluated-model id.
     """
     results_dir = Path(results_dir)
     cache_path = cache_path or (results_dir / SUMMARY_CACHE_FILENAME)
@@ -873,8 +1103,8 @@ def run_summary_stage(
     # The field baseline each model is contrasted against (computed once).
     cohort = cohort_trait_stats(results_dir)
 
-    generated, skipped, failed = 0, 0, 0
-    pending: list[tuple[Path, str]] = []
+    generated, repaired_count, skipped, failed = 0, 0, 0, 0
+    pending: list[tuple[Path, str, str, dict[str, Any] | None]] = []
     for result_path in sorted(results_dir.glob("r*.json")):
         try:
             result_data = json.loads(result_path.read_text(encoding="utf-8"))
@@ -893,10 +1123,19 @@ def run_summary_stage(
 
         existing = models.get(model_id)
         if not force and existing and _entry_is_current(existing, run_block):
-            skipped += 1
+            missing_fields = _missing_cached_fields(existing)
+            if missing_fields:
+                logger.info(
+                    "model_summary: queueing field repair for %s: %s",
+                    model_id,
+                    ", ".join(missing_fields),
+                )
+                pending.append((result_path, model_id, "repair", existing))
+            else:
+                skipped += 1
             continue
 
-        pending.append((result_path, model_id))
+        pending.append((result_path, model_id, "generate", None))
 
     workers = (
         len(pending)
@@ -906,19 +1145,28 @@ def run_summary_stage(
     )
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="model-summary") as pool:
         futures = {}
-        for result_path, model_id in pending:
-            logger.info("model_summary: queueing %s (%s)", model_id, result_path.name)
-            future = pool.submit(
-                generate_summary_for_run,
-                result_path,
-                summary_cfg,
-                max_transcripts,
-                cohort,
-            )
-            futures[future] = model_id
+        for result_path, model_id, mode, existing in pending:
+            if mode == "repair":
+                future = pool.submit(
+                    repair_summary_for_run,
+                    result_path,
+                    summary_cfg,
+                    existing,
+                    max_transcripts,
+                )
+            else:
+                logger.info("model_summary: queueing %s (%s)", model_id, result_path.name)
+                future = pool.submit(
+                    generate_summary_for_run,
+                    result_path,
+                    summary_cfg,
+                    max_transcripts,
+                    cohort,
+                )
+            futures[future] = (model_id, mode)
 
         for future in as_completed(futures):
-            model_id = futures[future]
+            model_id, mode = futures[future]
             try:
                 entry = future.result()
             except Exception:
@@ -931,16 +1179,27 @@ def run_summary_stage(
             # Only the coordinator writes, so concurrent generations cannot race
             # the atomic cache checkpoint.
             _atomic_write_json(cache_path, cache)
-            generated += 1
-            logger.info(
-                "model_summary: completed %s (%d/%d generated)",
-                model_id,
-                generated,
-                len(pending),
-            )
+            if mode == "repair":
+                repaired_count += 1
+                logger.info("model_summary: repaired incomplete fields for %s", model_id)
+            else:
+                generated += 1
+                logger.info(
+                    "model_summary: completed %s (%d/%d generated)",
+                    model_id,
+                    generated,
+                    len(pending),
+                )
 
     logger.info(
-        "model_summary stage complete: %d generated, %d up-to-date, %d failed -> %s",
-        generated, skipped, failed, cache_path,
+        "model_summary stage complete: %d generated, %d repaired, "
+        "%d up-to-date, %d failed -> %s",
+        generated, repaired_count, skipped, failed, cache_path,
     )
-    return {"generated": generated, "skipped": skipped, "failed": failed, "cache_path": str(cache_path)}
+    return {
+        "generated": generated,
+        "repaired": repaired_count,
+        "skipped": skipped,
+        "failed": failed,
+        "cache_path": str(cache_path),
+    }

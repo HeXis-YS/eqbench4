@@ -5,124 +5,136 @@
     "gemini-3.1-pro-preview",
     "gpt-5.5"
   ],
-  "n_judge_verdicts": 18852,
-  "n_models_ranked": 25,
+  "n_judge_verdicts": 21366,
+  "n_models_ranked": 28,
   "ranking_method": "Per-judge soft Bradley-Terry Elo solve over fractional pairwise verdicts.",
   "rating_solver": "soft-bradley-terry",
   "pooled_elo": {
-    "claude-fable-5": 1349.3733,
-    "claude-haiku-4-5-20251001": 1074.2199,
-    "claude-opus-4-6": 1233.2762,
-    "claude-opus-4-7": 1321.0193,
-    "claude-opus-4-8": 1292.3944,
-    "claude-sonnet-4-6": 1219.4583,
-    "claude-sonnet-5": 1245.2754,
-    "deepseek-v4-pro": 1176.712,
-    "gemini-3.1-pro-preview": 1152.3948,
-    "gemini-3.5-flash": 1097.7376,
-    "gemma-4-31b-it": 1130.0846,
-    "minimax-m3": 1161.3456,
-    "mistral-medium-3-5": 1003.0279,
-    "kimi-k2.6": 1213.0884,
-    "kimi-k3": 1348.5429,
-    "gpt-5.4": 1283.23,
-    "gpt-5.5": 1325.8154,
-    "gpt-5.6-luna": 1165.4005,
-    "gpt-5.6-sol": 1260.9518,
-    "gpt-5.6-terra": 1243.503,
-    "qwen3.6-27b": 1035.5698,
-    "qwen3.7-max": 1120.2647,
-    "Inkling": 1234.123,
-    "grok-4.3": 1084.048,
-    "glm-5.2": 1229.1427
+    "claude-fable-5": 1340.3081,
+    "claude-haiku-4-5-20251001": 1064.0354,
+    "claude-opus-4-6": 1222.8375,
+    "claude-opus-4-7": 1311.4064,
+    "claude-opus-4-8": 1281.878,
+    "claude-opus-5": 1385.0442,
+    "claude-sonnet-4-6": 1207.6456,
+    "claude-sonnet-5": 1235.6751,
+    "deepseek-v4-pro": 1165.9818,
+    "gemini-3.1-pro-preview": 1142.2823,
+    "gemini-3.5-flash": 1087.3249,
+    "gemma-4-31b-it": 1120.0821,
+    "muse-spark-1.1": 1260.2715,
+    "minimax-m3": 1150.4691,
+    "mistral-medium-3-5": 992.9029,
+    "kimi-k2.6": 1202.1769,
+    "kimi-k3": 1339.4098,
+    "gpt-5.4": 1271.7465,
+    "gpt-5.5": 1315.0935,
+    "gpt-5.6-luna": 1155.7987,
+    "gpt-5.6-sol": 1250.1073,
+    "gpt-5.6-terra": 1233.7759,
+    "qwen3.6-27b": 1025.4717,
+    "qwen3.7-max": 1109.8877,
+    "Inkling": 1225.0613,
+    "grok-4.3": 1074.5472,
+    "mimo-v2.5-pro": 1208.3434,
+    "glm-5.2": 1220.4352
   },
   "elo_by_judge": {
     "claude-opus-4-6": {
-      "claude-fable-5": 1321.0918,
-      "claude-haiku-4-5-20251001": 1116.1288,
-      "claude-opus-4-6": 1256.0184,
-      "claude-opus-4-7": 1326.0613,
-      "claude-opus-4-8": 1292.4588,
-      "claude-sonnet-4-6": 1229.7443,
-      "claude-sonnet-5": 1261.7917,
-      "deepseek-v4-pro": 1172.9246,
-      "gemini-3.1-pro-preview": 1138.8793,
-      "gemini-3.5-flash": 1116.2742,
-      "gemma-4-31b-it": 1106.1352,
-      "minimax-m3": 1169.8264,
-      "mistral-medium-3-5": 1035.6676,
-      "kimi-k2.6": 1222.4712,
-      "kimi-k3": 1341.7943,
-      "gpt-5.4": 1267.6432,
-      "gpt-5.5": 1280.3227,
-      "gpt-5.6-luna": 1130.2441,
-      "gpt-5.6-sol": 1256.4421,
-      "gpt-5.6-terra": 1223.3055,
-      "qwen3.6-27b": 1061.931,
-      "qwen3.7-max": 1094.5941,
-      "Inkling": 1237.3524,
-      "grok-4.3": 1088.8174,
-      "glm-5.2": 1252.0798
+      "claude-fable-5": 1311.4386,
+      "claude-haiku-4-5-20251001": 1106.0011,
+      "claude-opus-4-6": 1243.9739,
+      "claude-opus-4-7": 1315.4016,
+      "claude-opus-4-8": 1281.5413,
+      "claude-opus-5": 1375.2798,
+      "claude-sonnet-4-6": 1219.632,
+      "claude-sonnet-5": 1249.4162,
+      "deepseek-v4-pro": 1164.2746,
+      "gemini-3.1-pro-preview": 1130.6893,
+      "gemini-3.5-flash": 1106.7631,
+      "gemma-4-31b-it": 1097.4455,
+      "muse-spark-1.1": 1266.9514,
+      "minimax-m3": 1161.546,
+      "mistral-medium-3-5": 1025.7945,
+      "kimi-k2.6": 1211.7384,
+      "kimi-k3": 1324.8643,
+      "gpt-5.4": 1253.3541,
+      "gpt-5.5": 1267.1889,
+      "gpt-5.6-luna": 1123.0388,
+      "gpt-5.6-sol": 1240.8026,
+      "gpt-5.6-terra": 1214.9456,
+      "qwen3.6-27b": 1052.156,
+      "qwen3.7-max": 1085.675,
+      "Inkling": 1227.7293,
+      "grok-4.3": 1080.1982,
+      "mimo-v2.5-pro": 1223.2667,
+      "glm-5.2": 1238.8931
     },
     "gemini-3.1-pro-preview": {
-      "claude-fable-5": 1405.2123,
-      "claude-haiku-4-5-20251001": 1055.7083,
-      "claude-opus-4-6": 1222.0917,
-      "claude-opus-4-7": 1343.2929,
-      "claude-opus-4-8": 1310.1649,
-      "claude-sonnet-4-6": 1224.7657,
-      "claude-sonnet-5": 1237.2272,
-      "deepseek-v4-pro": 1180.7957,
-      "gemini-3.1-pro-preview": 1168.4232,
-      "gemini-3.5-flash": 1058.8377,
-      "gemma-4-31b-it": 1143.7614,
-      "minimax-m3": 1140.9093,
-      "mistral-medium-3-5": 989.3324,
-      "kimi-k2.6": 1212.7306,
-      "kimi-k3": 1381.5793,
-      "gpt-5.4": 1296.8358,
-      "gpt-5.5": 1361.0903,
-      "gpt-5.6-luna": 1130.6374,
-      "gpt-5.6-sol": 1220.6776,
-      "gpt-5.6-terra": 1226.1697,
-      "qwen3.6-27b": 1042.0144,
-      "qwen3.7-max": 1120.4751,
-      "Inkling": 1236.9381,
-      "grok-4.3": 1073.0382,
-      "glm-5.2": 1217.2908
+      "claude-fable-5": 1391.6578,
+      "claude-haiku-4-5-20251001": 1044.2283,
+      "claude-opus-4-6": 1210.7624,
+      "claude-opus-4-7": 1330.7579,
+      "claude-opus-4-8": 1298.2075,
+      "claude-opus-5": 1416.74,
+      "claude-sonnet-4-6": 1209.5566,
+      "claude-sonnet-5": 1228.5555,
+      "deepseek-v4-pro": 1169.097,
+      "gemini-3.1-pro-preview": 1157.4353,
+      "gemini-3.5-flash": 1047.3906,
+      "gemma-4-31b-it": 1133.7961,
+      "muse-spark-1.1": 1252.5137,
+      "minimax-m3": 1127.8216,
+      "mistral-medium-3-5": 978.2875,
+      "kimi-k2.6": 1200.8249,
+      "kimi-k3": 1380.5129,
+      "gpt-5.4": 1285.3385,
+      "gpt-5.5": 1350.5026,
+      "gpt-5.6-luna": 1123.2735,
+      "gpt-5.6-sol": 1219.1362,
+      "gpt-5.6-terra": 1215.8669,
+      "qwen3.6-27b": 1030.7606,
+      "qwen3.7-max": 1109.1341,
+      "Inkling": 1229.3072,
+      "grok-4.3": 1061.5663,
+      "mimo-v2.5-pro": 1183.2751,
+      "glm-5.2": 1213.6934
     },
     "gpt-5.5": {
-      "claude-fable-5": 1320.1573,
-      "claude-haiku-4-5-20251001": 1054.3029,
-      "claude-opus-4-6": 1222.9443,
-      "claude-opus-4-7": 1294.8794,
-      "claude-opus-4-8": 1276.4079,
-      "claude-sonnet-4-6": 1203.6965,
-      "claude-sonnet-5": 1236.5244,
-      "deepseek-v4-pro": 1174.8829,
-      "gemini-3.1-pro-preview": 1146.2031,
-      "gemini-3.5-flash": 1118.3888,
-      "gemma-4-31b-it": 1136.3353,
-      "minimax-m3": 1171.6107,
-      "mistral-medium-3-5": 987.9126,
-      "kimi-k2.6": 1204.6342,
-      "kimi-k3": 1322.3415,
-      "gpt-5.4": 1286.7945,
-      "gpt-5.5": 1336.0423,
-      "gpt-5.6-luna": 1232.3278,
-      "gpt-5.6-sol": 1305.3457,
-      "gpt-5.6-terra": 1280.1308,
-      "qwen3.6-27b": 1005.3968,
-      "qwen3.7-max": 1143.0802,
-      "Inkling": 1229.2095,
-      "grok-4.3": 1092.1324,
-      "glm-5.2": 1218.3185
+      "claude-fable-5": 1314.9634,
+      "claude-haiku-4-5-20251001": 1045.5543,
+      "claude-opus-4-6": 1215.0045,
+      "claude-opus-4-7": 1288.9563,
+      "claude-opus-4-8": 1267.6132,
+      "claude-opus-5": 1362.2394,
+      "claude-sonnet-4-6": 1193.8353,
+      "claude-sonnet-5": 1228.8588,
+      "deepseek-v4-pro": 1163.2993,
+      "gemini-3.1-pro-preview": 1135.2238,
+      "gemini-3.5-flash": 1108.5221,
+      "gemma-4-31b-it": 1125.1262,
+      "muse-spark-1.1": 1261.7145,
+      "minimax-m3": 1160.5128,
+      "mistral-medium-3-5": 978.9538,
+      "kimi-k2.6": 1194.6611,
+      "kimi-k3": 1312.0475,
+      "gpt-5.4": 1277.7363,
+      "gpt-5.5": 1327.1595,
+      "gpt-5.6-luna": 1218.2411,
+      "gpt-5.6-sol": 1290.0324,
+      "gpt-5.6-terra": 1269.6254,
+      "qwen3.6-27b": 996.4565,
+      "qwen3.7-max": 1132.384,
+      "Inkling": 1218.9085,
+      "grok-4.3": 1083.8772,
+      "mimo-v2.5-pro": 1219.3375,
+      "glm-5.2": 1209.1553
     }
   },
   "spearman_vs_pooled": {
-    "claude-opus-4-6": 0.9731,
-    "gemini-3.1-pro-preview": 0.9769,
-    "gpt-5.5": 0.97
+    "claude-opus-4-6": 0.9754,
+    "gemini-3.1-pro-preview": 0.9885,
+    "gpt-5.5": 0.9737
   },
   "rank_agreement_order": [
     "pooled",
@@ -133,26 +145,26 @@
   "rank_agreement_matrix": {
     "pooled": {
       "pooled": 1.0,
-      "claude-opus-4-6": 0.9731,
-      "gemini-3.1-pro-preview": 0.9769,
-      "gpt-5.5": 0.97
+      "claude-opus-4-6": 0.9754,
+      "gemini-3.1-pro-preview": 0.9885,
+      "gpt-5.5": 0.9737
     },
     "claude-opus-4-6": {
-      "pooled": 0.9731,
+      "pooled": 0.9754,
       "claude-opus-4-6": 1.0,
-      "gemini-3.1-pro-preview": 0.9538,
-      "gpt-5.5": 0.9169
+      "gemini-3.1-pro-preview": 0.9661,
+      "gpt-5.5": 0.9206
     },
     "gemini-3.1-pro-preview": {
-      "pooled": 0.9769,
-      "claude-opus-4-6": 0.9538,
+      "pooled": 0.9885,
+      "claude-opus-4-6": 0.9661,
       "gemini-3.1-pro-preview": 1.0,
-      "gpt-5.5": 0.9138
+      "gpt-5.5": 0.9409
     },
     "gpt-5.5": {
-      "pooled": 0.97,
-      "claude-opus-4-6": 0.9169,
-      "gemini-3.1-pro-preview": 0.9138,
+      "pooled": 0.9737,
+      "claude-opus-4-6": 0.9206,
+      "gemini-3.1-pro-preview": 0.9409,
       "gpt-5.5": 1.0
     }
   },
@@ -160,109 +172,109 @@
   "self_bias": [
     {
       "judge": "gpt-5.5",
-      "self_score": 3.9106,
-      "others_score_for_it": -0.1514,
-      "self_minus_others": 4.062,
-      "n_self": 414,
-      "n_others": 806
+      "self_score": 3.6698,
+      "others_score_for_it": -0.4199,
+      "self_minus_others": 4.0897,
+      "n_self": 424,
+      "n_others": 836
     },
     {
       "judge": "gemini-3.1-pro-preview",
-      "self_score": 1.2632,
-      "others_score_for_it": -1.9519,
-      "self_minus_others": 3.215,
-      "n_self": 437,
-      "n_others": 852
+      "self_score": 1.2041,
+      "others_score_for_it": -1.9942,
+      "self_minus_others": 3.1983,
+      "n_self": 441,
+      "n_others": 860
     },
     {
       "judge": "claude-opus-4-6",
-      "self_score": 2.2105,
-      "others_score_for_it": 0.3634,
-      "self_minus_others": 1.8471,
-      "n_self": 936,
-      "n_others": 1940
+      "self_score": 2.1103,
+      "others_score_for_it": 0.3984,
+      "self_minus_others": 1.7119,
+      "n_self": 970,
+      "n_others": 2008
     }
   ],
   "largest_rank_disagreements": [
     {
       "model": "gpt-5.6-luna",
-      "pooled_rank": 16,
+      "pooled_rank": 19,
       "rank_by_judge": {
-        "claude-opus-4-6": 18,
-        "gemini-3.1-pro-preview": 19,
-        "gpt-5.5": 10
-      },
-      "rank_spread": 9
-    },
-    {
-      "model": "gpt-5.6-sol",
-      "pooled_rank": 7,
-      "rank_by_judge": {
-        "claude-opus-4-6": 8,
-        "gemini-3.1-pro-preview": 12,
-        "gpt-5.5": 4
+        "claude-opus-4-6": 21,
+        "gemini-3.1-pro-preview": 22,
+        "gpt-5.5": 14
       },
       "rank_spread": 8
     },
     {
       "model": "gpt-5.6-terra",
+      "pooled_rank": 11,
+      "rank_by_judge": {
+        "claude-opus-4-6": 16,
+        "gemini-3.1-pro-preview": 12,
+        "gpt-5.5": 8
+      },
+      "rank_spread": 8
+    },
+    {
+      "model": "gpt-5.6-sol",
       "pooled_rank": 9,
       "rank_by_judge": {
-        "claude-opus-4-6": 13,
-        "gemini-3.1-pro-preview": 9,
-        "gpt-5.5": 7
+        "claude-opus-4-6": 11,
+        "gemini-3.1-pro-preview": 11,
+        "gpt-5.5": 5
       },
       "rank_spread": 6
     },
     {
-      "model": "claude-sonnet-4-6",
+      "model": "claude-opus-4-6",
       "pooled_rank": 13,
       "rank_by_judge": {
-        "claude-opus-4-6": 12,
-        "gemini-3.1-pro-preview": 10,
+        "claude-opus-4-6": 10,
+        "gemini-3.1-pro-preview": 14,
         "gpt-5.5": 15
       },
       "rank_spread": 5
     },
     {
-      "model": "claude-opus-4-8",
-      "pooled_rank": 5,
+      "model": "mimo-v2.5-pro",
+      "pooled_rank": 15,
       "rank_by_judge": {
-        "claude-opus-4-6": 4,
-        "gemini-3.1-pro-preview": 5,
-        "gpt-5.5": 8
+        "claude-opus-4-6": 14,
+        "gemini-3.1-pro-preview": 17,
+        "gpt-5.5": 12
+      },
+      "rank_spread": 5
+    },
+    {
+      "model": "claude-opus-4-8",
+      "pooled_rank": 6,
+      "rank_by_judge": {
+        "claude-opus-4-6": 5,
+        "gemini-3.1-pro-preview": 6,
+        "gpt-5.5": 9
       },
       "rank_spread": 4
     },
     {
       "model": "gemma-4-31b-it",
-      "pooled_rank": 19,
+      "pooled_rank": 22,
       "rank_by_judge": {
-        "claude-opus-4-6": 21,
-        "gemini-3.1-pro-preview": 17,
-        "gpt-5.5": 20
+        "claude-opus-4-6": 24,
+        "gemini-3.1-pro-preview": 20,
+        "gpt-5.5": 23
       },
       "rank_spread": 4
     },
     {
       "model": "gpt-5.5",
-      "pooled_rank": 3,
+      "pooled_rank": 4,
       "rank_by_judge": {
-        "claude-opus-4-6": 5,
-        "gemini-3.1-pro-preview": 3,
-        "gpt-5.5": 1
+        "claude-opus-4-6": 6,
+        "gemini-3.1-pro-preview": 4,
+        "gpt-5.5": 2
       },
       "rank_spread": 4
-    },
-    {
-      "model": "claude-haiku-4-5-20251001",
-      "pooled_rank": 23,
-      "rank_by_judge": {
-        "claude-opus-4-6": 20,
-        "gemini-3.1-pro-preview": 23,
-        "gpt-5.5": 23
-      },
-      "rank_spread": 3
     }
   ]
 }

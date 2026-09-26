@@ -11,7 +11,7 @@ One command refreshes everything the EQ-Bench 4 page loads dynamically:
 Usage:
   python export_to_site.py \
       --results-dir results \
-      --site-dir ~/code/ai/EQ-bench-site \
+      --site-dir ~/code/ai/EQ-bench-site/eqbench4 \
       --dataset src/eqbench/datasets/test.json
 """
 
@@ -104,10 +104,9 @@ def merge_display_dims(raw: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Pairwise abilities: per-dimension soft Bradley--Terry scores.
-# Leaderboard values are global per-dimension ratings, min-max normalized to 1-10
-# within each ability column. Transcript item values still use sparse direct
-# neighbour-relative pairwise evidence.
+# Pairwise abilities. The public leaderboard uses sparse direct
+# neighbour-relative pairwise evidence; global per-dimension soft
+# Bradley--Terry ratings are retained as an internal alternate mode.
 #
 # Transcript item scores:
 # For each rank distance n, direct matchups against the +n and -n neighbours are
@@ -372,7 +371,7 @@ def _balanced_abilities_for_order(order: list, acc: dict, ability_keys, window=A
     return out
 
 
-def attach_abilities(models: "list[dict]", modes: dict, default_mode: str = "absolute"):
+def attach_abilities(models: "list[dict]", modes: dict, default_mode: str = "neighbour"):
     """Attach exported ability modes to leaderboard rows."""
     for m in models:
         model_modes = {}
@@ -628,7 +627,7 @@ def build_elo_order(results_dir: Path) -> "list[dict]":
 
 
 def export_personas(dataset: Path, out_json: Path):
-    script = Path(__file__).parent / "generate_personas_viewer_v2.py"
+    script = Path(__file__).parent / "generate_personas_viewer.py"
     subprocess.run(
         [sys.executable, str(script), str(dataset), "--no-html", "--json", str(out_json)],
         check=True,
@@ -783,15 +782,24 @@ def main():
     # 4: leaderboard data file (traits + neighbour-relative abilities)
     print("4/4 Building leaderboard data ...")
     models = build_leaderboard(results_dir, per_model)
+    neighbour_abilities = _balanced_abilities_for_order(
+        [m["model"] for m in models], pw_acc, ability_keys,
+    )
     ability_modes = {
         "absolute": {
-            "label": "Ability",
+            "label": "Global ability",
             "description": "Independent per-dimension soft Bradley-Terry rating from the pairwise margin outcomes, min-max normalized to 1-10 within each ability column.",
             "scale": "per-dimension-soft-bt-minmax-1-10",
             "models": build_dimension_elo_abilities(models, dim_solver_comps_abs, ability_keys),
         },
+        "neighbour": {
+            "label": "Vs neighbours",
+            "description": "Direct signed pairwise margin against nearby Elo neighbours, balanced equally by rank distance. Positive means better than neighbouring models on that ability.",
+            "scale": "neighbour-relative-signed-margin",
+            "models": neighbour_abilities,
+        },
     }
-    default_ability_mode = "absolute"
+    default_ability_mode = "neighbour"
     attach_abilities(models, ability_modes, default_ability_mode)
 
     payload = {

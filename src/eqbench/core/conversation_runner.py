@@ -9,7 +9,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from eqbench.core.api_client import APIError, CompletionResult, get_completion_with_metadata
+from eqbench.core.api_client import (
+    APIError,
+    CompletionResult,
+    RequestRole,
+    get_completion_with_metadata,
+)
 from eqbench.core.scoring import compute_weighted_user_state_score
 from eqbench.core.prompts import (
     DebriefValidation,
@@ -143,7 +148,7 @@ def summarize_api_calls(api_calls: list[dict[str, Any]]) -> dict[str, Any]:
 def _record_api_call(
     completion: CompletionResult,
     *,
-    agent: str,
+    agent: RequestRole,
     phase: str,
     turn: int | None = None,
     attempt: int | None = None,
@@ -173,7 +178,7 @@ def _completion_content(
     site_url: str,
     user_agent: str | None,
     timeout: int,
-    agent: str,
+    agent: RequestRole,
     phase: str,
     turn: int | None = None,
     attempt: int | None = None,
@@ -197,6 +202,7 @@ def _completion_content(
         timeout=timeout,
         input_cost_per_million=input_cost_per_million,
         output_cost_per_million=output_cost_per_million,
+        request_role=agent,
     )
     _record_api_call(
         completion,

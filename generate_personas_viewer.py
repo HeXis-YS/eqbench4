@@ -7,7 +7,7 @@ richer "hand_authored" scenarios (task-typed interactional challenges with
 staged reveals and backfires).
 
 Usage:
-    python generate_personas_viewer_v2.py src/eqbench/datasets/test.json -o personas_viewer.html
+    python generate_personas_viewer.py src/eqbench/datasets/test.json -o personas_viewer.html
 """
 
 import argparse

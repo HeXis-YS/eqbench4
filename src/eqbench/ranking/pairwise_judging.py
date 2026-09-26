@@ -438,6 +438,7 @@ def do_pairwise_judge(
             timeout=timeout,
             input_cost_per_million=judge_config.input_cost_per_million,
             output_cost_per_million=judge_config.output_cost_per_million,
+            request_role="judge",
         )
         response = completion.content
 
