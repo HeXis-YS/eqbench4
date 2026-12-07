@@ -370,6 +370,7 @@ def worker(
             evaluated_model_timeout=config.evaluated_model_timeout,
             rubric_judge_timeout=config.rubric_judge_timeout,
             enable_pointwise_scoring=config.enable_pointwise_scoring,
+            evaluated_reasoning_effort=config.evaluated_model.reasoning_effort,
         )
 
         # Final save with completion timestamp
@@ -461,6 +462,7 @@ def run_evaluation(config: EvalConfig) -> dict[str, Any]:
             "base_url": mcfg.base_url,
             "backend": mcfg.backend,
             "provider_lock": dict(mcfg.provider) if mcfg.provider else None,
+            "reasoning_effort": getattr(mcfg, "reasoning_effort", None),
         }
     if config.summary_model and config.summary_model in config.model_creds:
         screds = config.model_creds[config.summary_model]

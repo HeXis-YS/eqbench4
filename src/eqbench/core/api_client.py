@@ -287,6 +287,7 @@ def get_completion_with_metadata(
                     content=content,
                     model=model,
                     backend=backend,
+                    base_url=base_url,
                     input_cost_per_million=input_cost_per_million,
                     output_cost_per_million=output_cost_per_million,
                 )
@@ -330,6 +331,7 @@ def _build_completion_result(
     backend: BackendType,
     input_cost_per_million: float | None,
     output_cost_per_million: float | None,
+    base_url: str = "",
 ) -> CompletionResult:
     usage = data.get("usage") or {}
     cost_usd, cost_source = _extract_cost_usd(
@@ -338,6 +340,12 @@ def _build_completion_result(
         input_cost_per_million=input_cost_per_million,
         output_cost_per_million=output_cost_per_million,
     )
+    inferred_provider = data.get("provider")
+    if not inferred_provider:
+        if backend == "anthropic":
+            inferred_provider = "Anthropic"
+        elif "featherless.ai" in base_url:
+            inferred_provider = "Featherless"
     return CompletionResult(
         content=content,
         model=model,
@@ -346,7 +354,7 @@ def _build_completion_result(
         cost_usd=cost_usd,
         cost_source=cost_source,
         response_id=data.get("id"),
-        provider=data.get("provider") or ("Anthropic" if backend == "anthropic" else None),
+        provider=inferred_provider,
         system_fingerprint=data.get("system_fingerprint"),
         raw_response=data,
     )
@@ -524,7 +532,7 @@ def _build_openai_request(
         # Omit the field and let the provider/model choose its normal default.
         reasoning_config = None
     elif reasoning_effort is not None:
-        if reasoning_effort not in {"none", "minimal", "low", "medium", "high"}:
+        if reasoning_effort not in {"none", "minimal", "low", "medium", "high", "xhigh"}:
             raise ValueError(f"Unsupported reasoning effort: {reasoning_effort}")
         # If OpenRouter has already reported that this model cannot disable
         # reasoning, retain the low-reasoning intent without repeating a known

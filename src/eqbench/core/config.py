@@ -95,6 +95,7 @@ class ModelCredentials:
     input_cost_per_million: float | None = None
     output_cost_per_million: float | None = None
     provider: dict[str, Any] | None = None
+    reasoning_effort: str | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ModelCredentials":
@@ -110,6 +111,7 @@ class ModelCredentials:
         backend = d.get("backend") or _infer_backend(base_url)
         input_cost, output_cost = _extract_pricing(d)
         provider = d.get("provider")
+        reasoning_effort = d.get("reasoning_effort")
         return cls(
             api_key=api_key,
             base_url=base_url,
@@ -117,6 +119,7 @@ class ModelCredentials:
             input_cost_per_million=input_cost,
             output_cost_per_million=output_cost,
             provider=dict(provider) if isinstance(provider, dict) else None,
+            reasoning_effort=str(reasoning_effort) if reasoning_effort is not None else None,
         )
 
 
@@ -131,6 +134,7 @@ class ModelConfig:
     input_cost_per_million: float | None = None
     output_cost_per_million: float | None = None
     provider: dict[str, Any] | None = None
+    reasoning_effort: str | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ModelConfig":
@@ -152,6 +156,7 @@ class ModelConfig:
         backend = d.get("backend") or _infer_backend(base_url)
         input_cost, output_cost = _extract_pricing(d)
         provider = d.get("provider")
+        reasoning_effort = d.get("reasoning_effort")
         return cls(
             model=model,
             api_key=api_key,
@@ -160,6 +165,7 @@ class ModelConfig:
             input_cost_per_million=input_cost,
             output_cost_per_million=output_cost,
             provider=dict(provider) if isinstance(provider, dict) else None,
+            reasoning_effort=str(reasoning_effort) if reasoning_effort is not None else None,
         )
 
     @classmethod
@@ -192,6 +198,7 @@ class ModelConfig:
             input_cost_per_million=creds.input_cost_per_million,
             output_cost_per_million=creds.output_cost_per_million,
             provider=dict(creds.provider) if creds.provider else None,
+            reasoning_effort=creds.reasoning_effort,
         )
 
 

@@ -209,6 +209,7 @@ def _completion_content(
     input_cost_per_million: float | None = None,
     output_cost_per_million: float | None = None,
     provider: dict[str, Any] | None = None,
+    reasoning_effort: str | None = None,
 ) -> str:
     completion = get_completion_with_metadata(
         model=model,
@@ -226,6 +227,7 @@ def _completion_content(
         input_cost_per_million=input_cost_per_million,
         output_cost_per_million=output_cost_per_million,
         request_role=agent,
+        reasoning_effort=reasoning_effort,
         provider=provider,
     )
     _record_api_call(
@@ -263,6 +265,7 @@ def run_conversation(
     evaluated_model_timeout: int = 180,
     rubric_judge_timeout: int = 180,
     enable_pointwise_scoring: bool = False,
+    evaluated_reasoning_effort: str | None = None,
 ) -> ConversationResult:
     """
     Run a multi-turn conversation between evaluated model and persona simulator.
@@ -388,6 +391,7 @@ def run_conversation(
                 input_cost_per_million=evaluated_input_cost_per_million,
                 output_cost_per_million=evaluated_output_cost_per_million,
                 turn=1,
+                reasoning_effort=evaluated_reasoning_effort,
             )
             # Store the response - content is what persona sees, raw_response includes reasoning
             transcript_entry = {
@@ -507,6 +511,7 @@ def run_conversation(
                     input_cost_per_million=evaluated_input_cost_per_million,
                     output_cost_per_million=evaluated_output_cost_per_million,
                     turn=current_eval_turn,
+                    reasoning_effort=evaluated_reasoning_effort,
                 )
                 # Store the response - content is what persona sees, raw_response includes reasoning
                 transcript_entry = {
@@ -780,6 +785,7 @@ def _get_evaluated_response(
     input_cost_per_million: float | None = None,
     output_cost_per_million: float | None = None,
     turn: int | None = None,
+    reasoning_effort: str | None = None,
 ) -> EvaluatedResponseParsed:
     """
     Get response from evaluated model (no perspective flipping needed).
@@ -819,6 +825,7 @@ def _get_evaluated_response(
         turn=turn,
         input_cost_per_million=input_cost_per_million,
         output_cost_per_million=output_cost_per_million,
+        reasoning_effort=reasoning_effort,
     )
 
     return EvaluatedResponseParsed(
