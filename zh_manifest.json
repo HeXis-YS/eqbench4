@@ -1,0 +1,57 @@
+{
+  "created_utc": "2026-12-07T02:56:53.759058+00:00",
+  "upstream_commit": "93dcb7f5d430433ad49d501e672a98bcff2c9678",
+  "generator_model": "claude-fable-5-2",
+  "generator_endpoint": "https://nekocode.ai/v1/messages",
+  "strategy": {
+    "total_scenarios": 120,
+    "transcreated_count": 93,
+    "synthesized_count": 27,
+    "synthesized_ids": [
+      3,
+      18,
+      19,
+      20,
+      24,
+      26,
+      42,
+      43,
+      52,
+      53,
+      56,
+      57,
+      59,
+      61,
+      63,
+      65,
+      69,
+      74,
+      84,
+      87,
+      91,
+      92,
+      93,
+      94,
+      111,
+      113,
+      114
+    ],
+    "demographic_override_ids": [
+      3,
+      12,
+      26,
+      31,
+      43,
+      48,
+      52
+    ]
+  },
+  "sha256": {
+    "src/eqbench/datasets/test_zh.json": "c038c8ba3abb40270ee3511dfe2d2b2c0fc5b9bcc0542041e001cac96c86859a",
+    "src/eqbench/prompts/evaluated_system_prompt_zh.txt": "9b26c87f3f863a0a08fc05ba2f06016ea69a186c6ffe7c75e6ee7df3f300912a",
+    "src/eqbench/prompts/evaluated_first_turn_section_zh.txt": "ee0c8362b3cc5bc5eaf58ae87fce5803d0d7accec61582cc934f48263eddcda3",
+    "src/eqbench/prompts/persona_system_prompt_no_state_no_unlock_zh.txt": "3f461b69dc609f5fed75c1c1631b6b516292035006a05172ec6749df0ac79b28",
+    "src/eqbench/prompts/persona_system_prompt_no_core_issue_no_state_no_unlock_zh.txt": "48d2ebc5b2b38bea767bca672e6df0ff2b228752317dcd940686d0557fbe2c63"
+  },
+  "updated_utc": "2026-12-07T02:58:39.626941+00:00"
+}
