@@ -1,0 +1,98 @@
+# EQ-Bench 4 (ZH) Track B configuration
+#
+# Usage (example evaluating a local vLLM/SGLang model added under model_creds,
+# or an OpenRouter model):
+#   uv run eqbench \
+#     --config config.zh.yaml \
+#     --evaluated-model <YOUR_MODEL_ID> \
+#     --output results/zh/<YOUR_RUN>.json
+#
+# Policy:
+# - No client-side max_tokens cap and no reasoning.effort downgrade (full native reasoning).
+# - Strict OpenRouter provider locks block third-party fp4/mxfp4/nvfp4 endpoints.
+# - Precision caveat: z-ai/fp8 explicitly declares FP8 on OpenRouter; deepseek,
+#   together, and amazon-bedrock endpoints report quantization=unknown, so provider
+#   locking guarantees vendor routing rather than verified serving precision.
+
+api:
+  max_retries: 7
+  backoff_factor: 2.0
+  site_url: http://localhost
+  evaluated_model_timeout: 600
+  rubric_judge_timeout: 600
+  elo_judge_timeout: 600
+
+dataset_path: src/eqbench/datasets/test_zh.json
+prompt_lang: zh
+
+model_creds:
+  # Simulated user & CN judge #1: DeepSeek first-party endpoint
+  # (blocks third-party fp4/mxfp4 endpoints; OpenRouter reports quantization=unknown)
+  deepseek/deepseek-v4-pro-0813:
+    api_key: ${OPENROUTER_API_KEY}
+    base_url: https://openrouter.ai/api/v1/chat/completions
+    provider:
+      only:
+        - deepseek
+      allow_fallbacks: false
+
+  # CN judge #2 & pointwise/summary model: Z.AI official first-party FP8 endpoint
+  # (declares FP8; blocks wafer/relace/deepinfra/nebius/parasail fp4 & nvfp4 endpoints)
+  z-ai/glm-5.3:
+    api_key: ${OPENROUTER_API_KEY}
+    base_url: https://openrouter.ai/api/v1/chat/completions
+    provider:
+      only:
+        - z-ai/fp8
+      allow_fallbacks: false
+
+  # US judge #1: Together endpoint
+  # (blocks modal/nvfp4; OpenRouter reports quantization=unknown)
+  thinkingmachines/inkling:
+    api_key: ${OPENROUTER_API_KEY}
+    base_url: https://openrouter.ai/api/v1/chat/completions
+    provider:
+      only:
+        - together
+      allow_fallbacks: false
+
+  # US judge #2: Amazon Bedrock official first-party endpoints
+  # (blocks third-party mxfp4/fp4 endpoints; OpenRouter reports quantization=unknown)
+  amazon/ergo-1.0:
+    api_key: ${OPENROUTER_API_KEY}
+    base_url: https://openrouter.ai/api/v1/chat/completions
+    provider:
+      only:
+        - amazon-bedrock/global
+        - amazon-bedrock/us
+      allow_fallbacks: false
+
+  # Example local vLLM/SGLang target model (uncomment & adjust when running local checkpoints):
+  # local/kyouka:
+  #   api_key: local-dummy-key
+  #   base_url: http://127.0.0.1:8000/v1/chat/completions
+  #   backend: custom
+
+persona_models:
+  - deepseek/deepseek-v4-pro-0813
+
+evaluated_model: null
+
+# Pointwise rubric judges
+judge_models:
+  - z-ai/glm-5.3
+
+# Pairwise ELO judges (2+2 CN/US open-weight panel; override via --pairwise-judges)
+pairwise_judges:
+  - deepseek/deepseek-v4-pro-0813
+  - z-ai/glm-5.3
+  - thinkingmachines/inkling
+  - amazon/ergo-1.0
+
+persona_model_ensemble_mode: split
+judge_model_ensemble_mode: split
+
+enable_model_summary: true
+summary_model: z-ai/glm-5.3
+summary_max_transcripts: 20
+summary_parallelism: 0

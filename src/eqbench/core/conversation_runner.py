@@ -182,10 +182,11 @@ def _completion_content(
     phase: str,
     turn: int | None = None,
     attempt: int | None = None,
-    max_tokens: int = 10000,
+    max_tokens: int | None = None,
     temperature: float = 0.7,
     input_cost_per_million: float | None = None,
     output_cost_per_million: float | None = None,
+    provider: dict[str, Any] | None = None,
 ) -> str:
     completion = get_completion_with_metadata(
         model=model,
@@ -203,6 +204,7 @@ def _completion_content(
         input_cost_per_million=input_cost_per_million,
         output_cost_per_million=output_cost_per_million,
         request_role=agent,
+        provider=provider,
     )
     _record_api_call(
         completion,
@@ -968,7 +970,7 @@ def _run_judges(
                 backend=judge.backend,
                 max_retries=max_retries,
                 backoff_factor=backoff_factor,
-                max_tokens=16000,
+                max_tokens=None,
                 site_url=site_url,
                 user_agent=user_agent,
                 timeout=timeout,
@@ -977,6 +979,7 @@ def _run_judges(
                 attempt=1,
                 input_cost_per_million=judge.input_cost_per_million,
                 output_cost_per_million=judge.output_cost_per_million,
+                provider=judge.provider,
             )
 
             parsed = parse_judge_response(response)
@@ -1079,7 +1082,7 @@ def _run_performance_judges(
                 backend=judge.backend,
                 max_retries=max_retries,
                 backoff_factor=backoff_factor,
-                max_tokens=16000,
+                max_tokens=None,
                 site_url=site_url,
                 user_agent=user_agent,
                 timeout=timeout,
@@ -1088,6 +1091,7 @@ def _run_performance_judges(
                 attempt=1,
                 input_cost_per_million=judge.input_cost_per_million,
                 output_cost_per_million=judge.output_cost_per_million,
+                provider=judge.provider,
             )
 
             parsed = parse_performance_judge_response(response)

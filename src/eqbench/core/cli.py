@@ -202,6 +202,7 @@ def run_summary_only(args) -> int:
         backend=creds.backend,
         input_cost_per_million=creds.input_cost_per_million,
         output_cost_per_million=creds.output_cost_per_million,
+        provider=creds.provider,
     )
     results_dir = args.results_dir or (args.output.parent if args.output else Path("results"))
     max_transcripts = yaml_config.get("summary_max_transcripts", 20)
@@ -244,6 +245,7 @@ def run_model_summary_stage(config, results_dir: Path, force: bool = False,
         backend=endpoint.backend,
         input_cost_per_million=endpoint.input_cost_per_million,
         output_cost_per_million=endpoint.output_cost_per_million,
+        provider=endpoint.provider,
     )
 
     only_model = config.evaluated_model.model if only_current_model else None
@@ -519,23 +521,29 @@ def main() -> int:
 
             logging.info("[ELO] Starting pairwise ranking analysis...")
 
-            # Get judge models for pairwise comparison
-            pairwise_judges_str = args.pairwise_judges or args.pointwise_judges
-            if pairwise_judges_str:
-                judge_model_ids = [m.strip() for m in pairwise_judges_str.split(",")]
-            else:
-                judge_model_ids = [j.model for j in config.judges]
-
-            # Build judge configs
+            # Get judge models for pairwise comparison:
+            # CLI --pairwise-judges > YAML pairwise_judges > CLI --pointwise-judges > config.judges
             judge_configs = []
-            for model_id in judge_model_ids:
-                # Try to find matching config in existing judges
-                matching = next((j for j in config.judges if j.model == model_id), None)
-                if matching:
-                    judge_configs.append(matching)
-                else:
-                    # Look up credentials from config.yaml
-                    judge_configs.append(JudgeConfig.from_model_id(model_id, config.model_creds))
+            if args.pairwise_judges:
+                judge_model_ids = [m.strip() for m in args.pairwise_judges.split(",") if m.strip()]
+                for model_id in judge_model_ids:
+                    matching = next((j for j in config.judges if j.model == model_id), None)
+                    if matching:
+                        judge_configs.append(matching)
+                    else:
+                        judge_configs.append(JudgeConfig.from_model_id(model_id, config.model_creds))
+            elif config.pairwise_judges:
+                judge_configs = list(config.pairwise_judges)
+            elif args.pointwise_judges:
+                judge_model_ids = [m.strip() for m in args.pointwise_judges.split(",") if m.strip()]
+                for model_id in judge_model_ids:
+                    matching = next((j for j in config.judges if j.model == model_id), None)
+                    if matching:
+                        judge_configs.append(matching)
+                    else:
+                        judge_configs.append(JudgeConfig.from_model_id(model_id, config.model_creds))
+            else:
+                judge_configs = list(config.judges)
 
             # Use evaluated model for ELO
             test_model = config.evaluated_model.model

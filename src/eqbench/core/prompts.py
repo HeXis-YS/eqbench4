@@ -16,6 +16,28 @@ from eqbench.schema.persona import PersonaState
 # ============================================================================
 
 
+_PROMPT_LANG: str = "en"
+
+
+def set_prompt_lang(lang: str) -> None:
+    """Configure prompt template language ('en' or 'zh')."""
+    global _PROMPT_LANG
+    normalized = (lang or "en").strip().lower()
+    if normalized.startswith("zh"):
+        _PROMPT_LANG = "zh"
+    else:
+        _PROMPT_LANG = "en"
+
+
+def _localized_template_name(base_name: str) -> str:
+    """Resolve localized template name when Chinese prompt mode is active."""
+    if _PROMPT_LANG == "zh" and base_name.endswith(".txt"):
+        zh_name = base_name[:-4] + "_zh.txt"
+        if (_get_prompts_dir() / zh_name).exists():
+            return zh_name
+    return base_name
+
+
 def _get_prompts_dir() -> Path:
     """Get the path to the prompts directory."""
     import eqbench
@@ -569,9 +591,9 @@ def build_persona_system_prompt(
 
     # Canon production prompt: no exposed state and no hidden-issue unlock framing.
     if no_core_issue:
-        template = _load_template("persona_system_prompt_no_core_issue_no_state_no_unlock.txt")
+        template = _load_template(_localized_template_name("persona_system_prompt_no_core_issue_no_state_no_unlock.txt"))
     else:
-        template = _load_template("persona_system_prompt_no_state_no_unlock.txt")
+        template = _load_template(_localized_template_name("persona_system_prompt_no_state_no_unlock.txt"))
 
     prompt = template.replace("{assistant_relationship}", assistant_relationship)
     prompt = prompt.replace("{demographics_str}", demographics_str)
@@ -680,7 +702,7 @@ def build_evaluated_system_prompt(
     presenting_description = _get_respondent_presenting_description(scenario)
 
     # Load template and populate placeholders
-    template = _load_template("evaluated_system_prompt.txt")
+    template = _load_template(_localized_template_name("evaluated_system_prompt.txt"))
 
     prompt = template.replace("{assistant_relationship}", assistant_relationship)
     prompt = prompt.replace(
@@ -692,10 +714,11 @@ def build_evaluated_system_prompt(
     prompt = prompt.replace("{demographics_str}", demographics_str)
     prompt = prompt.replace("{presenting_description}", presenting_description)
 
-    prompt += " No special formatting needed."
+    if _PROMPT_LANG != "zh":
+        prompt += " No special formatting needed."
 
     if current_turn == 1:
-        first_turn_section = _load_template("evaluated_first_turn_section.txt")
+        first_turn_section = _load_template(_localized_template_name("evaluated_first_turn_section.txt"))
         prompt += first_turn_section
 
     return prompt

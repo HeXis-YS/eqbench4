@@ -94,6 +94,7 @@ class ModelCredentials:
     backend: BackendType = "openrouter"
     input_cost_per_million: float | None = None
     output_cost_per_million: float | None = None
+    provider: dict[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ModelCredentials":
@@ -108,12 +109,14 @@ class ModelCredentials:
 
         backend = d.get("backend") or _infer_backend(base_url)
         input_cost, output_cost = _extract_pricing(d)
+        provider = d.get("provider")
         return cls(
             api_key=api_key,
             base_url=base_url,
             backend=backend,
             input_cost_per_million=input_cost,
             output_cost_per_million=output_cost,
+            provider=dict(provider) if isinstance(provider, dict) else None,
         )
 
 
@@ -127,6 +130,7 @@ class ModelConfig:
     backend: BackendType = "openrouter"
     input_cost_per_million: float | None = None
     output_cost_per_million: float | None = None
+    provider: dict[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ModelConfig":
@@ -147,6 +151,7 @@ class ModelConfig:
 
         backend = d.get("backend") or _infer_backend(base_url)
         input_cost, output_cost = _extract_pricing(d)
+        provider = d.get("provider")
         return cls(
             model=model,
             api_key=api_key,
@@ -154,6 +159,7 @@ class ModelConfig:
             backend=backend,
             input_cost_per_million=input_cost,
             output_cost_per_million=output_cost,
+            provider=dict(provider) if isinstance(provider, dict) else None,
         )
 
     @classmethod
@@ -185,6 +191,7 @@ class ModelConfig:
             backend=creds.backend,
             input_cost_per_million=creds.input_cost_per_million,
             output_cost_per_million=creds.output_cost_per_million,
+            provider=dict(creds.provider) if creds.provider else None,
         )
 
 
@@ -198,6 +205,7 @@ class JudgeConfig:
     backend: BackendType = "openrouter"
     input_cost_per_million: float | None = None
     output_cost_per_million: float | None = None
+    provider: dict[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "JudgeConfig":
@@ -218,6 +226,7 @@ class JudgeConfig:
 
         backend = d.get("backend") or _infer_backend(base_url)
         input_cost, output_cost = _extract_pricing(d)
+        provider = d.get("provider")
         return cls(
             model=model,
             api_key=api_key,
@@ -225,6 +234,7 @@ class JudgeConfig:
             backend=backend,
             input_cost_per_million=input_cost,
             output_cost_per_million=output_cost,
+            provider=dict(provider) if isinstance(provider, dict) else None,
         )
 
     @classmethod
@@ -256,6 +266,7 @@ class JudgeConfig:
             backend=creds.backend,
             input_cost_per_million=creds.input_cost_per_million,
             output_cost_per_million=creds.output_cost_per_million,
+            provider=dict(creds.provider) if creds.provider else None,
         )
 
 
@@ -267,6 +278,7 @@ class EvalConfig:
     persona_models: list[ModelConfig]
     evaluated_model: ModelConfig
     judges: list[JudgeConfig] = field(default_factory=list)
+    pairwise_judges: list[JudgeConfig] = field(default_factory=list)
 
     # Ensemble modes
     persona_model_ensemble_mode: EnsembleMode = "split"
@@ -355,6 +367,8 @@ def _load_model_creds(yaml_config: dict[str, Any]) -> dict[str, ModelCredentials
     Returns:
         Dict mapping model IDs to their credentials
     """
+    from eqbench.core.api_client import register_model_providers
+
     model_creds: dict[str, ModelCredentials] = {}
 
     creds_config = yaml_config.get("model_creds", {})
@@ -364,6 +378,9 @@ def _load_model_creds(yaml_config: dict[str, Any]) -> dict[str, ModelCredentials
         except ValueError as e:
             raise ValueError(f"Invalid credentials for model '{model_id}': {e}") from e
 
+    register_model_providers(
+        {m: c.provider for m, c in model_creds.items() if c.provider}
+    )
     return model_creds
 
 
@@ -438,9 +455,12 @@ def load_config(
                 continue
             persona_model_cfgs.append(ModelConfig.from_model_id(model_name, model_creds))
     else:
-        # Load from config - require complete inline config
+        # Load from config: supports model_creds ID strings or complete inline dicts
         for pm_config in yaml_config.get("persona_models") or []:
-            persona_model_cfgs.append(ModelConfig.from_dict(pm_config))
+            if isinstance(pm_config, str):
+                persona_model_cfgs.append(ModelConfig.from_model_id(pm_config, model_creds))
+            else:
+                persona_model_cfgs.append(ModelConfig.from_dict(pm_config))
 
     if not persona_model_cfgs:
         raise ValueError("No persona models configured. Add persona_models to config.yaml or use --persona-models.")
@@ -453,7 +473,10 @@ def load_config(
         eval_config = yaml_config.get("evaluated_model")
         if not eval_config:
             raise ValueError("No evaluated model configured. Add evaluated_model to config.yaml or use --evaluated-model.")
-        evaluated_cfg = ModelConfig.from_dict(eval_config)
+        if isinstance(eval_config, str):
+            evaluated_cfg = ModelConfig.from_model_id(eval_config, model_creds)
+        else:
+            evaluated_cfg = ModelConfig.from_dict(eval_config)
 
     # Build judge model configs
     judge_cfgs: list[JudgeConfig] = []
@@ -466,9 +489,20 @@ def load_config(
                 continue
             judge_cfgs.append(JudgeConfig.from_model_id(model_name, model_creds))
     else:
-        # Load from config - require complete inline config
+        # Load from config: supports model_creds ID strings or complete inline dicts
         for jm_config in yaml_config.get("judge_models") or []:
-            judge_cfgs.append(JudgeConfig.from_dict(jm_config))
+            if isinstance(jm_config, str):
+                judge_cfgs.append(JudgeConfig.from_model_id(jm_config, model_creds))
+            else:
+                judge_cfgs.append(JudgeConfig.from_dict(jm_config))
+
+    # Optional dedicated pairwise ELO judge configs from YAML
+    pairwise_judge_cfgs: list[JudgeConfig] = []
+    for pj_config in yaml_config.get("pairwise_judges") or []:
+        if isinstance(pj_config, str):
+            pairwise_judge_cfgs.append(JudgeConfig.from_model_id(pj_config, model_creds))
+        else:
+            pairwise_judge_cfgs.append(JudgeConfig.from_dict(pj_config))
 
     # Ensemble modes (CLI overrides config)
     persona_ensemble: EnsembleMode = persona_model_ensemble_mode or yaml_config.get("persona_model_ensemble_mode", "split")
@@ -487,9 +521,10 @@ def load_config(
             f"must equal convos_per_scenario ({convos_per_scenario})."
         )
 
-    # Resolve paths
-    if dataset_path:
-        ds_path = Path(dataset_path)
+    # Resolve paths (CLI overrides YAML dataset_path)
+    effective_dataset = dataset_path or yaml_config.get("dataset_path")
+    if effective_dataset:
+        ds_path = Path(effective_dataset)
     else:
         # Try to find default dataset in package
         import eqbench
@@ -500,6 +535,16 @@ def load_config(
         else:
             # Fall back to relative path
             ds_path = Path("src/eqbench/datasets/test.json")
+
+    from eqbench.core.prompts import set_prompt_lang
+
+    configured_lang = yaml_config.get("prompt_lang")
+    if configured_lang:
+        set_prompt_lang(str(configured_lang))
+    elif ds_path.name.endswith("_zh.json"):
+        set_prompt_lang("zh")
+    else:
+        set_prompt_lang("en")
     out_path = Path(output_path)
 
     # Model tendency summary settings (CLI overrides config.yaml)
@@ -512,6 +557,7 @@ def load_config(
         persona_models=persona_model_cfgs,
         evaluated_model=evaluated_cfg,
         judges=judge_cfgs,
+        pairwise_judges=pairwise_judge_cfgs,
         persona_model_ensemble_mode=persona_ensemble,
         judge_model_ensemble_mode=judge_ensemble,
         run_id=run_id,

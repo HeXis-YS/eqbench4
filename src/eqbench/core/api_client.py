@@ -16,6 +16,28 @@ logger = logging.getLogger(__name__)
 
 _OPENROUTER_REASONING_REQUIRED: set[str] = set()
 _OPENROUTER_REASONING_REQUIRED_LOCK = Lock()
+_OPENROUTER_PROVIDER_MAP: dict[str, dict[str, Any]] = {}
+_OPENROUTER_PROVIDER_LOCK = Lock()
+
+
+def register_model_providers(providers: dict[str, dict[str, Any]]) -> None:
+    """Register per-model OpenRouter provider routing locks (e.g. from config.yaml)."""
+    with _OPENROUTER_PROVIDER_LOCK:
+        for model_id, provider_cfg in providers.items():
+            if provider_cfg:
+                _OPENROUTER_PROVIDER_MAP[model_id] = dict(provider_cfg)
+
+
+def _resolve_openrouter_provider(
+    model: str,
+    provider: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Return explicit provider routing or fall back to registered model lock."""
+    if provider is not None:
+        return dict(provider)
+    with _OPENROUTER_PROVIDER_LOCK:
+        registered = _OPENROUTER_PROVIDER_MAP.get(model)
+        return dict(registered) if registered is not None else None
 
 # Pattern to match thinking tags: <think>, <thinking>, <reasoning> and their closing tags
 THINKING_TAG_PATTERN = re.compile(
@@ -95,6 +117,8 @@ class CompletionResult:
     cost_usd: float | None = None
     cost_source: str = "unavailable"
     response_id: str | None = None
+    provider: str | None = None
+    system_fingerprint: str | None = None
     raw_response: dict[str, Any] | None = None
 
     def api_call_record(self, extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -102,6 +126,8 @@ class CompletionResult:
         record: dict[str, Any] = {
             "model": self.model,
             "backend": self.backend,
+            "provider": self.provider,
+            "system_fingerprint": self.system_fingerprint,
             "response_id": self.response_id,
             "usage": self.usage,
             "cost_usd": self.cost_usd,
@@ -120,7 +146,7 @@ def get_completion(
     backend: BackendType = "openrouter",
     max_retries: int = 7,
     backoff_factor: float = 2.0,
-    max_tokens: int = 10000,
+    max_tokens: int | None = None,
     temperature: float = 0.7,
     site_url: str = "http://localhost",
     user_agent: str | None = None,
@@ -130,6 +156,7 @@ def get_completion(
     anthropic_thinking: bool | dict[str, Any] = False,
     reasoning_effort: str | None = None,
     request_role: RequestRole | None = None,
+    provider: dict[str, Any] | None = None,
 ) -> str:
     """
     Get a completion from an LLM API with automatic retries.
@@ -177,6 +204,7 @@ def get_completion(
         anthropic_thinking=anthropic_thinking,
         reasoning_effort=reasoning_effort,
         request_role=request_role,
+        provider=provider,
     )
     return result.content
 
@@ -189,7 +217,7 @@ def get_completion_with_metadata(
     backend: BackendType = "openrouter",
     max_retries: int = 7,
     backoff_factor: float = 2.0,
-    max_tokens: int = 10000,
+    max_tokens: int | None = None,
     temperature: float = 0.7,
     site_url: str = "http://localhost",
     user_agent: str | None = None,
@@ -199,6 +227,7 @@ def get_completion_with_metadata(
     anthropic_thinking: bool | dict[str, Any] = False,
     reasoning_effort: str | None = None,
     request_role: RequestRole | None = None,
+    provider: dict[str, Any] | None = None,
 ) -> CompletionResult:
     """Get a completion and return content with usage/cost metadata."""
     if not api_key:
@@ -210,20 +239,21 @@ def get_completion_with_metadata(
         reasoning_effort=reasoning_effort,
     )
 
-    # Print messages for debugging
-    #print(f"[get_completion] Model: {model}")
-    #for i, msg in enumerate(messages):
-    #    print(f"  [{i}] {msg['role']}: {msg['content']}")
-
     # Build request based on backend type
     if backend == "anthropic":
         headers, payload, api_url = _build_anthropic_request(
             model, messages, api_key, base_url, max_tokens, thinking_enabled=anthropic_thinking
         )
     else:
+        resolved_provider = (
+            _resolve_openrouter_provider(model, provider)
+            if "openrouter.ai" in base_url
+            else None
+        )
         headers, payload, api_url = _build_openai_request(
             model, messages, api_key, base_url, max_tokens, temperature, site_url, user_agent,
             reasoning_effort=reasoning_effort,
+            provider=resolved_provider,
         )
 
     # Retry loop
@@ -316,6 +346,8 @@ def _build_completion_result(
         cost_usd=cost_usd,
         cost_source=cost_source,
         response_id=data.get("id"),
+        provider=data.get("provider"),
+        system_fingerprint=data.get("system_fingerprint"),
         raw_response=data,
     )
 
@@ -388,7 +420,7 @@ def _build_anthropic_request(
     messages: list[dict[str, str]],
     api_key: str,
     base_url: str,
-    max_tokens: int,
+    max_tokens: int | None,
     thinking_enabled: bool | dict[str, Any] = False,
 ) -> tuple[dict[str, str], dict[str, Any], str]:
     """Build request for Anthropic Claude API."""
@@ -413,10 +445,11 @@ def _build_anthropic_request(
         else:
             anthropic_messages.append({"role": msg["role"], "content": msg["content"]})
 
+    # Anthropic API requires max_tokens; fall back to 16384 when caller leaves it unrestricted.
     payload: dict[str, Any] = {
         "model": model,
         "messages": anthropic_messages,
-        "max_tokens": max_tokens,
+        "max_tokens": max_tokens if max_tokens is not None else 16384,
     }
 
     if isinstance(thinking_enabled, dict):
@@ -447,11 +480,12 @@ def _build_openai_request(
     messages: list[dict[str, str]],
     api_key: str,
     base_url: str,
-    max_tokens: int,
+    max_tokens: int | None,
     temperature: float,
     site_url: str,
     user_agent: str | None,
     reasoning_effort: str | None = None,
+    provider: dict[str, Any] | None = None,
 ) -> tuple[dict[str, str], dict[str, Any], str]:
     """Build request for OpenAI-compatible API (including OpenRouter)."""
     # Ensure URL ends with /chat/completions
@@ -474,9 +508,13 @@ def _build_openai_request(
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
-        "max_tokens": max_tokens,
         "temperature": temperature,
     }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+
+    if provider and "openrouter.ai" in base_url:
+        payload["provider"] = dict(provider)
 
     # Omit reasoning controls by default so evaluated models use the provider's
     # normal behavior. Persona/judge exceptions arrive via reasoning_effort.

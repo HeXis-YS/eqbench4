@@ -434,11 +434,12 @@ def do_pairwise_judge(
             base_url=judge_config.base_url,
             backend=judge_config.backend,
             temperature=0.3,  # Lower temp for consistent judging
-            max_tokens=4096,
+            max_tokens=None,  # Do not artificially cap reasoning/output tokens
             timeout=timeout,
             input_cost_per_million=judge_config.input_cost_per_million,
             output_cost_per_million=judge_config.output_cost_per_million,
             request_role="judge",
+            provider=judge_config.provider,
         )
         response = completion.content
 

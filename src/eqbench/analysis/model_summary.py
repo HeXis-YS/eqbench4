@@ -586,8 +586,9 @@ class SummaryModelConfig:
     backend: str = "openrouter"
     input_cost_per_million: float | None = None
     output_cost_per_million: float | None = None
-    timeout: int = 240
-    max_tokens: int = 4096
+    provider: dict[str, Any] | None = None
+    timeout: int = 600
+    max_tokens: int | None = None
 
 
 def _validate_and_clean(
@@ -704,12 +705,13 @@ def _call_structured_summary(
                 api_key=summary_cfg.api_key,
                 base_url=summary_cfg.base_url,
                 backend=summary_cfg.backend,  # type: ignore[arg-type]
-                max_tokens=max_tokens,
+                max_tokens=None if summary_cfg.backend != "anthropic" else max_tokens,
                 temperature=0.7,
-                timeout=max(summary_cfg.timeout, 300),
+                timeout=max(summary_cfg.timeout, 600),
                 input_cost_per_million=summary_cfg.input_cost_per_million,
                 output_cost_per_million=summary_cfg.output_cost_per_million,
                 reasoning_effort=reasoning_effort,
+                provider=summary_cfg.provider,
             )
         except APIError as err:
             logger.error("model_summary: API error: %s", err)
@@ -976,12 +978,13 @@ def repair_summary_for_run(
                 api_key=summary_cfg.api_key,
                 base_url=summary_cfg.base_url,
                 backend=summary_cfg.backend,  # type: ignore[arg-type]
-                max_tokens=SUMMARY_REPAIR_MAX_TOKENS,
+                max_tokens=None if summary_cfg.backend != "anthropic" else SUMMARY_REPAIR_MAX_TOKENS,
                 temperature=0.5,
-                timeout=max(summary_cfg.timeout, 300),
+                timeout=max(summary_cfg.timeout, 600),
                 input_cost_per_million=summary_cfg.input_cost_per_million,
                 output_cost_per_million=summary_cfg.output_cost_per_million,
                 reasoning_effort="high",
+                provider=summary_cfg.provider,
             )
         except APIError as err:
             logger.error("model_summary repair: API error: %s", err)
