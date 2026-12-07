@@ -96,6 +96,7 @@ class ModelCredentials:
     output_cost_per_million: float | None = None
     provider: dict[str, Any] | None = None
     reasoning_effort: str | None = None
+    max_concurrency: int | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ModelCredentials":
@@ -112,6 +113,7 @@ class ModelCredentials:
         input_cost, output_cost = _extract_pricing(d)
         provider = d.get("provider")
         reasoning_effort = d.get("reasoning_effort")
+        max_concurrency = d.get("max_concurrency")
         return cls(
             api_key=api_key,
             base_url=base_url,
@@ -120,6 +122,7 @@ class ModelCredentials:
             output_cost_per_million=output_cost,
             provider=dict(provider) if isinstance(provider, dict) else None,
             reasoning_effort=str(reasoning_effort) if reasoning_effort is not None else None,
+            max_concurrency=int(max_concurrency) if max_concurrency is not None else None,
         )
 
 
@@ -374,7 +377,10 @@ def _load_model_creds(yaml_config: dict[str, Any]) -> dict[str, ModelCredentials
     Returns:
         Dict mapping model IDs to their credentials
     """
-    from eqbench.core.api_client import register_model_providers
+    from eqbench.core.api_client import (
+        register_model_concurrency_limits,
+        register_model_providers,
+    )
 
     model_creds: dict[str, ModelCredentials] = {}
 
@@ -387,6 +393,9 @@ def _load_model_creds(yaml_config: dict[str, Any]) -> dict[str, ModelCredentials
 
     register_model_providers(
         {m: c.provider for m, c in model_creds.items() if c.provider}
+    )
+    register_model_concurrency_limits(
+        {m: c.max_concurrency for m, c in model_creds.items() if c.max_concurrency}
     )
     return model_creds
 

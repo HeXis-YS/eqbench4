@@ -62,30 +62,36 @@ model_creds:
         - amazon-bedrock/us
       allow_fallbacks: false
 
-  # Featherless 27B evaluated models (thinking mode: reasoning_effort=xhigh)
+  # Featherless 27B evaluated models (thinking mode: reasoning_effort=xhigh,
+  # queued to max 2 concurrent in-flight HTTP requests so conversation workers
+  # can run at high parallelism while OpenRouter user/judge calls never block)
   Qwen/Qwen3.6-27B:
     api_key: ${FEATHERLESS_API_KEY}
     base_url: https://api.featherless.ai/v1/chat/completions
     backend: custom
     reasoning_effort: xhigh
+    max_concurrency: 2
 
   huihui-ai/Huihui-Qwen3.6-27B-abliterated:
     api_key: ${FEATHERLESS_API_KEY}
     base_url: https://api.featherless.ai/v1/chat/completions
     backend: custom
     reasoning_effort: xhigh
+    max_concurrency: 2
 
   Qwen/Qwen3.8-27B:
     api_key: ${FEATHERLESS_API_KEY}
     base_url: https://api.featherless.ai/v1/chat/completions
     backend: custom
     reasoning_effort: xhigh
+    max_concurrency: 2
 
   huihui-ai/Huihui-Qwen3.8-27B-abliterated:
     api_key: ${FEATHERLESS_API_KEY}
     base_url: https://api.featherless.ai/v1/chat/completions
     backend: custom
     reasoning_effort: xhigh
+    max_concurrency: 2
 
 persona_models:
   - deepseek/deepseek-v4-pro-0813

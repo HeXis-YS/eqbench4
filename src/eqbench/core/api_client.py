@@ -7,7 +7,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from typing import Any, Literal
 
 import requests
@@ -18,6 +18,7 @@ _OPENROUTER_REASONING_REQUIRED: set[str] = set()
 _OPENROUTER_REASONING_REQUIRED_LOCK = Lock()
 _OPENROUTER_PROVIDER_MAP: dict[str, dict[str, Any]] = {}
 _OPENROUTER_PROVIDER_LOCK = Lock()
+_MODEL_CONCURRENCY_SEMAPHORES: dict[str, BoundedSemaphore] = {}
 
 
 def register_model_providers(providers: dict[str, dict[str, Any]]) -> None:
@@ -26,6 +27,14 @@ def register_model_providers(providers: dict[str, dict[str, Any]]) -> None:
         for model_id, provider_cfg in providers.items():
             if provider_cfg:
                 _OPENROUTER_PROVIDER_MAP[model_id] = dict(provider_cfg)
+
+
+def register_model_concurrency_limits(limits: dict[str, int]) -> None:
+    """Register per-model in-flight HTTP concurrency caps (queued via semaphore)."""
+    with _OPENROUTER_PROVIDER_LOCK:
+        for model_id, limit in limits.items():
+            if isinstance(limit, int) and limit > 0:
+                _MODEL_CONCURRENCY_SEMAPHORES[model_id] = BoundedSemaphore(limit)
 
 
 def _resolve_openrouter_provider(
@@ -257,11 +266,18 @@ def get_completion_with_metadata(
         )
 
     # Retry loop
+    sem = _MODEL_CONCURRENCY_SEMAPHORES.get(model)
     for attempt in range(max_retries):
         try:
-            resp = requests.post(
-                api_url, headers=headers, json=payload, timeout=timeout
-            )
+            if sem is not None:
+                with sem:
+                    resp = requests.post(
+                        api_url, headers=headers, json=payload, timeout=timeout
+                    )
+            else:
+                resp = requests.post(
+                    api_url, headers=headers, json=payload, timeout=timeout
+                )
 
             if resp.status_code >= 400:
                 _log_error_response(resp, api_url, payload)
