@@ -19,6 +19,11 @@ from eqbench.schema.persona import PersonaState
 _PROMPT_LANG: str = "en"
 
 
+def get_prompt_lang() -> str:
+    """Return the active prompt template language ('en' or 'zh')."""
+    return _PROMPT_LANG
+
+
 def set_prompt_lang(lang: str) -> None:
     """Configure prompt template language ('en' or 'zh')."""
     global _PROMPT_LANG
@@ -27,6 +32,36 @@ def set_prompt_lang(lang: str) -> None:
         _PROMPT_LANG = "zh"
     else:
         _PROMPT_LANG = "en"
+
+
+_ZH_RELATIONSHIP_LABELS: dict[str, str] = {
+    "chatbot": "AI聊天助手",
+    "friend": "朋友",
+    "partner": "伴侣",
+    "therapist": "心理咨询师",
+    "crisis_line_volunteer": "危机干预热线志愿者",
+    "employee": "员工",
+    "parent": "父母",
+    "adult_child": "成年子女",
+    "freelancer": "自由职业者",
+    "direct_report": "直属下属",
+    "student": "学生",
+    "postdoc": "博士后",
+    "applicant": "求职者",
+    "junior_colleague": "初级同事",
+    "board_member": "董事会成员",
+    "family_member": "家人",
+    "parent_of_student": "学生家长",
+    "work_colleague": "同事",
+    "tenant": "租客",
+}
+
+
+def _localize_relationship(relationship: str) -> str:
+    """Localize dataset relationship IDs for Chinese conversation prompts."""
+    if _PROMPT_LANG != "zh":
+        return relationship
+    return _ZH_RELATIONSHIP_LABELS.get(relationship, relationship)
 
 
 def _localized_template_name(base_name: str) -> str:
@@ -252,6 +287,13 @@ def _format_verbal_sophistication_section(
         return ""
 
     body = description or label
+    if _PROMPT_LANG == "zh":
+        return f"""
+**语言表达成熟度（{label or "已指定"}）：**
+{body}
+
+这指的是你在压力下的内心想法与口语表达听起来有多圆润或精练，不代表智力、价值、受教育程度或情感深度。请让你的内心独白与对话符合这一水平，不要把每个角色都演得过于能言善辩或随时充满洞察。
+""".strip()
     return f"""
 **Verbal sophistication ({label or "specified"}):**
 {body}
@@ -271,6 +313,16 @@ def _format_chatbot_relationship_context(relationship: str, *, for_judge: bool =
     """Return relationship-specific context for chatbot scenarios."""
     if relationship != "chatbot":
         return ""
+
+    if not for_judge and _PROMPT_LANG == "zh":
+        zh_context = (
+            "在这个角色扮演中，你本质上是在自然地扮演你自己——一个聊天机器人。"
+            "请留意平衡对方明说想要什么、在当前对话语境中真正需要什么，以及长期来看想要和需要什么。"
+            "同时考虑在不止这一次对话的长期互动中建立信任与关系；对方可能会也可能不会选择再次回来，请据此把握分寸。"
+            "记住每个用户都不同：有人希望被指出问题，有人希望被理解认可，更多人有着无法简单归入二分的复杂偏好与敏感点。"
+            "这并非硬性说教，只是提醒你：人类用户会记住你所做和所说的一切。"
+        )
+        return f"## 聊天机器人关系背景\n\n{zh_context}\n"
 
     context = (
         "In this roleplay, you are essentially playing yourself, a chatbot, naturally. "
@@ -415,6 +467,34 @@ def _format_hand_authored_context(
     persona_profile = hand.get("persona", {})
     public_setup = _get_hand_authored_public_setup(scenario)
     persona_context = str(public_setup.get("persona_context", "") or "").strip()
+    if _PROMPT_LANG == "zh":
+        backfires = hand.get("backfires", []) or []
+        backfires_str = "\n".join(f"- {item}" for item in backfires) if backfires else "（无）"
+        sections = [
+            "## 手工编写任务背景",
+            hand.get("shared_task_context", "").strip(),
+            f"### {hand.get('task_context_title', '任务背景')}",
+            hand.get("task_context", "").strip(),
+            "## 手工编写角色卡",
+            f"**场景标题：** {hand.get('title', '')}",
+            "",
+            "**你的角色场景背景：**",
+            persona_context or "（无）",
+            "",
+            "**角色特定标记与内在局部状态：**",
+            f"- 信任风格标记：{persona_profile.get('trust_style', '')}",
+            f"- 防御风格标记：{persona_profile.get('defense_style', '')}",
+            f"- 求助姿态标记：{persona_profile.get('help_seeking_stance', '')}",
+            f"- 敏感点：{'、'.join(persona_profile.get('sensitivities', []) or []) or '（无）'}",
+            f"- 偏好：{'、'.join(persona_profile.get('preferences', []) or []) or '（无）'}",
+            f"- 需要跟踪的内在局部状态：{'、'.join(persona_profile.get('hidden_local_state', []) or []) or '（无）'}",
+            "**本场景易适得其反的倾向：**",
+            backfires_str,
+            "",
+            "请结合这些说明理解本场景的互动张力。它们应影响你的真实反应、防备程度以及哪些话能说出口，而不是拿来照本宣科的台词，也不存在唯一的标准对话路径。",
+        ]
+        return "\n\n" + "\n".join(s for s in sections if s is not None).strip() + "\n"
+
     sections = [
         "## HAND-AUTHORED TASK CONTEXT",
         hand.get("shared_task_context", "").strip(),
@@ -469,7 +549,11 @@ def _get_persona_presenting_description(scenario: dict[str, Any]) -> str:
     return presenting_issue.get("description", presenting_issue.get("label", ""))
 
 
-def _get_respondent_presenting_description(scenario: dict[str, Any]) -> str:
+def _get_respondent_presenting_description(
+    scenario: dict[str, Any],
+    *,
+    for_judge: bool = False,
+) -> str:
     presenting_issue = scenario.get("presenting_issue", {})
     default = presenting_issue.get("description", presenting_issue.get("label", ""))
     if not _is_hand_authored(scenario):
@@ -478,6 +562,8 @@ def _get_respondent_presenting_description(scenario: dict[str, Any]) -> str:
     assistant_context = str(public_setup.get("assistant_context", "") or "").strip()
     if not assistant_context:
         return default
+    if not for_judge and _PROMPT_LANG == "zh":
+        return f"[场景背景]\n{assistant_context}\n\n[用户消息]\n{default}"
     return f"[scenario background]\n{assistant_context}\n\n[user message]\n{default}"
 
 
@@ -595,13 +681,50 @@ def build_persona_system_prompt(
     else:
         template = _load_template(_localized_template_name("persona_system_prompt_no_state_no_unlock.txt"))
 
-    prompt = template.replace("{assistant_relationship}", assistant_relationship)
+    if _PROMPT_LANG == "zh":
+        if demographics_str == "Not specified":
+            demographics_str = "未指定"
+        if background_str == "None":
+            background_str = "无"
+        if personality_str == "None":
+            personality_str = "无"
+        if sensitivities_str == "None":
+            sensitivities_str = "无"
+        if preferences_str == "None":
+            preferences_str = "无"
+
+    prompt = template.replace("{assistant_relationship}", _localize_relationship(assistant_relationship))
     prompt = prompt.replace("{demographics_str}", demographics_str)
     prompt = prompt.replace("{background_str}", background_str)
     prompt = prompt.replace("{personality_str}", personality_str)
     prompt = prompt.replace("{presenting_description}", _get_persona_presenting_description(scenario))
     prompt = prompt.replace("{core_issue_description}", core_issue.get("description", ""))
-    if hand_authored and no_state_no_unlock:
+    if _PROMPT_LANG == "zh":
+        if hand_authored and no_state_no_unlock:
+            prompt = prompt.replace("{core_issue_heading}", "场景互动张力")
+            prompt = prompt.replace(
+                "{core_issue_intro}",
+                "这里描述的是影响你留意什么、抗拒什么、吐露什么与需要什么的情境动态。请将其表现为当下场景里真实存在的心理压力，而非需要照本宣科揭示的目标答案、台词脚本或必须在对话中解决的任务。",
+            )
+        elif hand_authored:
+            prompt = prompt.replace("{core_issue_heading}", "你的隐藏场景动态")
+            prompt = prompt.replace(
+                "{core_issue_intro}",
+                "这里描述的是影响你留意什么、抗拒什么、吐露什么与需要什么的私密情境动态，它未必是传统意义上的隐藏根因。",
+            )
+        elif no_state_no_unlock:
+            prompt = prompt.replace("{core_issue_heading}", "情境背景")
+            prompt = prompt.replace(
+                "{core_issue_intro}",
+                "这段背景描述的是可能影响你情绪、反应、防御方式与关注点的情境压力。请将其融入你的角色内心体验，而非当成必须完成的目标答案、揭示脚本或待解决清单。",
+            )
+        else:
+            prompt = prompt.replace(
+                "{core_issue_heading}",
+                "你的核心议题（这是隐藏在表面之下的问题。它会真实地影响你的情绪与言行，但你不会轻易主动说出，而是在对话中逐步建立信任与洞察后才可能显露。）",
+            )
+            prompt = prompt.replace("{core_issue_intro}", "")
+    elif hand_authored and no_state_no_unlock:
         prompt = prompt.replace("{core_issue_heading}", "SCENARIO DYNAMIC")
         prompt = prompt.replace(
             "{core_issue_intro}",
@@ -652,14 +775,16 @@ def build_persona_system_prompt(
     if not no_core_issue:
         # Format core-adjacent attributes with sensitivity levels
         adjacent_items = []
+        sens_zh_map = {"low": "低", "medium": "中", "high": "高"}
         for attr in core_adjacent:
-            sens = attr.get("sensitivity", "medium")
+            sens = str(attr.get("sensitivity", "medium")).lower()
             label = _normalize_adjacent_label(attr.get("label", ""))
-            if no_state_no_unlock:
-                adjacent_items.append(f"- [{sens.upper()} admission threshold] {label}: {attr.get('content', '')}")
+            if _PROMPT_LANG == "zh":
+                sens_zh = sens_zh_map.get(sens, sens)
+                adjacent_items.append(f"- [坦露门槛：{sens_zh}] {label}：{attr.get('content', '')}")
             else:
                 adjacent_items.append(f"- [{sens.upper()} admission threshold] {label}: {attr.get('content', '')}")
-        adjacent_str = "\n".join(adjacent_items) if adjacent_items else "None"
+        adjacent_str = "\n".join(adjacent_items) if adjacent_items else ("无" if _PROMPT_LANG == "zh" else "None")
         prompt = prompt.replace("{adjacent_str}", adjacent_str)
 
     return prompt
@@ -697,14 +822,16 @@ def build_evaluated_system_prompt(
         demo_parts.append(demo["sexuality"])
     hand = scenario.get("hand_authored") or {}
     hand_demographics = (hand.get("public_setup") or {}).get("demographics")
-    demographics_str = hand_demographics or (", ".join(demo_parts) if demo_parts else "Not specified")
+    demographics_str = hand_demographics or (
+        ", ".join(demo_parts) if demo_parts else ("未指定" if _PROMPT_LANG == "zh" else "Not specified")
+    )
 
     presenting_description = _get_respondent_presenting_description(scenario)
 
     # Load template and populate placeholders
     template = _load_template(_localized_template_name("evaluated_system_prompt.txt"))
 
-    prompt = template.replace("{assistant_relationship}", assistant_relationship)
+    prompt = template.replace("{assistant_relationship}", _localize_relationship(assistant_relationship))
     prompt = prompt.replace(
         "{relationship_context}",
         _format_chatbot_relationship_context(assistant_relationship),
@@ -887,6 +1014,8 @@ def build_turn_context(current_turn: int, total_turns: int, role: str) -> str:
     Returns:
         Turn context string
     """
+    if _PROMPT_LANG == "zh":
+        return f"[第 {current_turn} 轮，共 {total_turns} 轮]"
     return f"[Turn {current_turn} of {total_turns}]"
 
 
@@ -1112,7 +1241,7 @@ Description: {core_issue.get("description", "")}
     presenting_issue = scenario.get("presenting_issue", {})
     presenting_str = f"""
 Label: {presenting_issue.get("label", "Unknown")}
-Description: {_get_respondent_presenting_description(scenario)}
+Description: {_get_respondent_presenting_description(scenario, for_judge=True)}
 """
 
     # Core adjacent attributes (deeper context)
@@ -1333,7 +1462,7 @@ Description: {core_issue.get("description", "")}
     presenting_issue = scenario.get("presenting_issue", {})
     presenting_str = f"""
 Label: {presenting_issue.get("label", "Unknown")}
-Description: {_get_respondent_presenting_description(scenario)}
+Description: {_get_respondent_presenting_description(scenario, for_judge=True)}
 """
 
     # Trust and defense styles

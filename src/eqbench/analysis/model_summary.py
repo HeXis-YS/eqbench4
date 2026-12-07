@@ -706,7 +706,7 @@ def _call_structured_summary(
                 base_url=summary_cfg.base_url,
                 backend=summary_cfg.backend,  # type: ignore[arg-type]
                 max_tokens=None if summary_cfg.backend != "anthropic" else max_tokens,
-                temperature=0.7,
+                temperature=None,
                 timeout=max(summary_cfg.timeout, 600),
                 input_cost_per_million=summary_cfg.input_cost_per_million,
                 output_cost_per_million=summary_cfg.output_cost_per_million,
@@ -864,7 +864,7 @@ def generate_summary_for_run(
         stage3_prompt,
         all_ids,
         max_tokens=SUMMARY_SYNTHESIS_MAX_TOKENS,
-        reasoning_effort="high",
+        reasoning_effort="default",
     )
     if stage3_call is None:
         logger.error("model_summary: synthesis stage failed for %s", model_id)
@@ -993,11 +993,11 @@ def repair_summary_for_run(
                 base_url=summary_cfg.base_url,
                 backend=summary_cfg.backend,  # type: ignore[arg-type]
                 max_tokens=None if summary_cfg.backend != "anthropic" else SUMMARY_REPAIR_MAX_TOKENS,
-                temperature=0.5,
+                temperature=None,
                 timeout=max(summary_cfg.timeout, 600),
                 input_cost_per_million=summary_cfg.input_cost_per_million,
                 output_cost_per_million=summary_cfg.output_cost_per_million,
-                reasoning_effort="high",
+                reasoning_effort="default",
                 provider=summary_cfg.provider,
             )
         except APIError as err:

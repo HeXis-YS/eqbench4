@@ -394,7 +394,7 @@ def do_pairwise_judge(
             doc.get("assistant_relationship", "supportive helper"),
             for_judge=True,
         ),
-        "presenting_issue": _get_respondent_presenting_description(doc),
+        "presenting_issue": _get_respondent_presenting_description(doc, for_judge=True),
         "demographics_str": demographics_str,
         "background_str": background_str,
         "personality_str": personality_str,
@@ -425,39 +425,68 @@ def do_pairwise_judge(
 
     prompt = template.format_map(SafeDict(format_args))
 
-    # Call judge
+    # Call judge with finite JSON parse retries (up to 3 attempts total).
+    parse_retries = 3
+    api_calls: List[Dict[str, Any]] = []
+    total_cost_usd = 0.0
+    has_priced_call = False
+    last_completion = None
+    last_response = ""
     try:
-        completion = get_completion_with_metadata(
-            model=judge_config.model,
-            messages=[{"role": "user", "content": prompt}],
-            api_key=judge_config.api_key,
-            base_url=judge_config.base_url,
-            backend=judge_config.backend,
-            temperature=0.3,  # Lower temp for consistent judging
-            max_tokens=None,  # Do not artificially cap reasoning/output tokens
-            timeout=timeout,
-            input_cost_per_million=judge_config.input_cost_per_million,
-            output_cost_per_million=judge_config.output_cost_per_million,
-            request_role="judge",
-            provider=judge_config.provider,
-        )
-        response = completion.content
-
-        parsed = parse_judge_response(response, judge_model=judge_config.model)
-
-        if not parsed:
-            return {
-                "error": "Failed to parse judge response",
-                "raw_response": response,
-                "prompt": prompt,
-                "direction": direction,
-                "api_call": completion.api_call_record({
+        parsed = None
+        for parse_attempt in range(1, parse_retries + 1):
+            completion = get_completion_with_metadata(
+                model=judge_config.model,
+                messages=[{"role": "user", "content": prompt}],
+                api_key=judge_config.api_key,
+                base_url=judge_config.base_url,
+                backend=judge_config.backend,
+                temperature=None,  # Use model/provider native default temperature
+                max_tokens=None,  # Do not artificially cap reasoning/output tokens
+                timeout=timeout,
+                input_cost_per_million=judge_config.input_cost_per_million,
+                output_cost_per_million=judge_config.output_cost_per_million,
+                request_role="judge",
+                reasoning_effort=judge_config.reasoning_effort,
+                provider=judge_config.provider,
+            )
+            last_completion = completion
+            last_response = completion.content
+            if completion.cost_usd is not None:
+                total_cost_usd += float(completion.cost_usd)
+                has_priced_call = True
+            api_calls.append(
+                completion.api_call_record({
                     "agent": "judge",
                     "phase": "pairwise_judge",
                     "direction": direction,
-                }),
-                "cost_usd": completion.cost_usd,
-                "cost_source": completion.cost_source,
+                    "attempt": parse_attempt,
+                })
+            )
+
+            parsed = parse_judge_response(last_response, judge_model=judge_config.model)
+            if parsed:
+                break
+            logger.warning(
+                "Pairwise judge (%s) returned unparseable response (parse attempt %d/%d)",
+                judge_config.model,
+                parse_attempt,
+                parse_retries,
+            )
+
+        cost_usd = total_cost_usd if has_priced_call else None
+        cost_source = last_completion.cost_source if last_completion else "unavailable"
+
+        if not parsed:
+            return {
+                "error": f"Failed to parse judge response after {parse_retries} attempts",
+                "raw_response": last_response,
+                "prompt": prompt,
+                "direction": direction,
+                "api_call": api_calls[-1] if api_calls else None,
+                "api_calls": api_calls,
+                "cost_usd": cost_usd,
+                "cost_source": cost_source,
             }
 
         # Interpret results - pos1_code corresponds to scenario_data_a, pos2_code to scenario_data_b
@@ -471,14 +500,11 @@ def do_pairwise_judge(
             "position_1_code": pos1_code,  # Anonymous code used for first transcript
             "position_2_code": pos2_code,  # Anonymous code used for second transcript
             "prompt": prompt,
-            "raw_response": response,
-            "api_call": completion.api_call_record({
-                "agent": "judge",
-                "phase": "pairwise_judge",
-                "direction": direction,
-            }),
-            "cost_usd": completion.cost_usd,
-            "cost_source": completion.cost_source,
+            "raw_response": last_response,
+            "api_call": api_calls[-1] if api_calls else None,
+            "api_calls": api_calls,
+            "cost_usd": cost_usd,
+            "cost_source": cost_source,
             "parsed": parsed,
             "plus_for_a": weighted_a,
             "plus_for_b": weighted_b,
@@ -493,6 +519,7 @@ def do_pairwise_judge(
             "error": f"API call failed: {str(e)}",
             "prompt": prompt,
             "direction": direction,
+            "api_calls": api_calls if api_calls else None,
         }
 
 

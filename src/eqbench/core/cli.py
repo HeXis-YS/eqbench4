@@ -408,9 +408,9 @@ def main() -> int:
     parser.add_argument(
         "--pairwise-ensemble-mode",
         choices=["split", "stack"],
-        default="split",
-        help="Ensemble mode for pairwise judges: 'split' distributes across judges (default), "
-             "'stack' has all judges score all comparisons",
+        default=None,
+        help="Ensemble mode for pairwise judges: 'split' distributes across judges, "
+             "'stack' has all judges score all comparisons (defaults to config.yaml pairwise_ensemble_mode or 'split')",
     )
     parser.add_argument(
         "--redo-elo",
@@ -482,6 +482,7 @@ def main() -> int:
             judge_models=args.pointwise_judges,
             persona_model_ensemble_mode=args.persona_model_ensemble_mode,
             judge_model_ensemble_mode=args.judge_model_ensemble_mode,
+            pairwise_ensemble_mode=args.pairwise_ensemble_mode,
             num_turns=args.num_turns,
             max_scenarios=args.max_scenarios,
             convos_per_scenario=args.convos_per_scenario,
@@ -527,7 +528,10 @@ def main() -> int:
             if args.pairwise_judges:
                 judge_model_ids = [m.strip() for m in args.pairwise_judges.split(",") if m.strip()]
                 for model_id in judge_model_ids:
-                    matching = next((j for j in config.judges if j.model == model_id), None)
+                    matching = next(
+                        (j for j in config.pairwise_judges if j.model == model_id),
+                        None,
+                    ) or next((j for j in config.judges if j.model == model_id), None)
                     if matching:
                         judge_configs.append(matching)
                     else:
@@ -550,6 +554,7 @@ def main() -> int:
                 rm_for_meta = ResultsManager(config.output_path)
                 run_meta = rm_for_meta.get_run_meta(config.run_id) or {"run_id": config.run_id}
                 run_meta["pairwise_judges"] = [j.model for j in judge_configs]
+                run_meta["pairwise_ensemble_mode"] = config.pairwise_ensemble_mode
                 configured_eps = dict(run_meta.get("configured_endpoints") or {})
                 for j in judge_configs:
                     configured_eps[j.model] = {
@@ -558,6 +563,11 @@ def main() -> int:
                         "provider_lock": dict(j.provider) if j.provider else None,
                     }
                 run_meta["configured_endpoints"] = configured_eps
+                role_efforts = dict(run_meta.get("role_reasoning_effort") or {})
+                role_efforts["pairwise_judges"] = {
+                    j.model: getattr(j, "reasoning_effort", None) for j in judge_configs
+                }
+                run_meta["role_reasoning_effort"] = role_efforts
                 rm_for_meta.save_run_meta(config.run_id, run_meta)
 
             # Use evaluated model for ELO
@@ -568,7 +578,7 @@ def main() -> int:
                 results_dir=results_dir,
                 test_model=test_model,
                 judges=judge_configs,
-                judge_ensemble_mode=args.pairwise_ensemble_mode,
+                judge_ensemble_mode=config.pairwise_ensemble_mode,
                 parallelism=config.parallelism,
                 output_file=config.output_path,
                 run_id=config.run_id,

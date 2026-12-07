@@ -90,16 +90,25 @@ class APIError(Exception):
     pass
 
 
+class TruncatedResponseError(APIError):
+    """Raised when the model response was truncated by a token limit (finish_reason=length)."""
+
+    pass
+
+
+_RETRYABLE_4XX_STATUS_CODES = frozenset({408, 409, 429})
+
+
+def _is_non_retryable_http_error(response: requests.Response | None) -> bool:
+    """Return True for deterministic HTTP 4xx errors that should fail fast."""
+    if response is None:
+        return False
+    status = getattr(response, "status_code", None)
+    return isinstance(status, int) and 400 <= status < 500 and status not in _RETRYABLE_4XX_STATUS_CODES
+
+
 BackendType = Literal["openrouter", "openai", "anthropic", "custom"]
 RequestRole = Literal["evaluated", "persona", "judge"]
-
-_ROLE_REASONING_EXCEPTIONS: dict[tuple[RequestRole, str], str] = {
-    ("persona", "google/gemini-3.1-pro-preview"): "minimal",
-    ("judge", "google/gemini-3.1-pro-preview"): "minimal",
-    ("judge", "openai/gpt-5.5"): "none",
-    ("judge", "claude-opus-4-6"): "none",
-    ("judge", "claude-opus-4-8"): "none",
-}
 
 
 def _resolve_reasoning_effort(
@@ -107,12 +116,9 @@ def _resolve_reasoning_effort(
     request_role: RequestRole | None,
     reasoning_effort: str | None,
 ) -> str | None:
-    """Apply role-specific policy unless the caller supplied an override."""
-    if reasoning_effort is not None:
-        return reasoning_effort
-    if request_role is None:
-        return None
-    return _ROLE_REASONING_EXCEPTIONS.get((request_role, model))
+    """Return caller-supplied reasoning effort without silent model-specific overrides."""
+    _ = (model, request_role)
+    return reasoning_effort
 
 
 @dataclass
@@ -156,7 +162,7 @@ def get_completion(
     max_retries: int = 7,
     backoff_factor: float = 2.0,
     max_tokens: int | None = None,
-    temperature: float = 0.7,
+    temperature: float | None = None,
     site_url: str = "http://localhost",
     user_agent: str | None = None,
     timeout: int = 180,
@@ -227,7 +233,7 @@ def get_completion_with_metadata(
     max_retries: int = 7,
     backoff_factor: float = 2.0,
     max_tokens: int | None = None,
-    temperature: float = 0.7,
+    temperature: float | None = None,
     site_url: str = "http://localhost",
     user_agent: str | None = None,
     timeout: int = 180,
@@ -310,6 +316,10 @@ def get_completion_with_metadata(
 
             raise APIError("Received empty content from API")
 
+        except TruncatedResponseError:
+            # Do not silently accept or blindly retry truncated responses.
+            raise
+
         except requests.exceptions.RequestException as err:
             logger.warning(f"[{model}] attempt {attempt + 1}/{max_retries} failed: {err}")
             error_response = getattr(err, "response", None)
@@ -321,6 +331,10 @@ def get_completion_with_metadata(
                     model,
                 )
                 continue
+            if _is_non_retryable_http_error(error_response):
+                raise APIError(
+                    f"Non-retryable HTTP {error_response.status_code} for {model}: {err}"
+                ) from err
             if attempt + 1 == max_retries:
                 raise APIError(f"Giving up after {max_retries} tries: {err}") from err
             time.sleep(backoff_factor**attempt)
@@ -505,7 +519,7 @@ def _build_openai_request(
     api_key: str,
     base_url: str,
     max_tokens: int | None,
-    temperature: float,
+    temperature: float | None,
     site_url: str,
     user_agent: str | None,
     reasoning_effort: str | None = None,
@@ -532,23 +546,24 @@ def _build_openai_request(
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
-        "temperature": temperature,
     }
+    if temperature is not None:
+        payload["temperature"] = temperature
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
 
     if provider and "openrouter.ai" in base_url:
         payload["provider"] = dict(provider)
 
-    # Omit reasoning controls by default so evaluated models use the provider's
-    # normal behavior. Persona/judge exceptions arrive via reasoning_effort.
+    # Omit reasoning controls by default so models use their native defaults
+    # unless reasoning_effort is explicitly configured.
     reasoning_config: dict[str, Any] | None = None
 
     if reasoning_effort == "default":
         # Omit the field and let the provider/model choose its normal default.
         reasoning_config = None
     elif reasoning_effort is not None:
-        if reasoning_effort not in {"none", "minimal", "low", "medium", "high", "xhigh"}:
+        if reasoning_effort not in {"none", "minimal", "low", "medium", "high", "xhigh", "max"}:
             raise ValueError(f"Unsupported reasoning effort: {reasoning_effort}")
         # If OpenRouter has already reported that this model cannot disable
         # reasoning, retain the low-reasoning intent without repeating a known
@@ -574,6 +589,9 @@ def _build_openai_request(
 
 def _parse_anthropic_response(data: dict[str, Any]) -> str:
     """Parse response from Anthropic API."""
+    if data.get("stop_reason") == "max_tokens":
+        raise TruncatedResponseError("Anthropic response truncated due to max_tokens limit (stop_reason=max_tokens)")
+
     content_blocks = data.get("content", [])
     if not content_blocks:
         raise APIError("No content in Anthropic API response")
@@ -594,11 +612,14 @@ def _parse_openai_response(data: dict[str, Any], model: str) -> str:
 
     first_choice = choices[0]
     message = first_choice.get("message", {})
-    content = message.get("content", "")
+    content = message.get("content") or ""
 
     finish_reason = first_choice.get("finish_reason")
     if finish_reason == "length":
-        logger.warning(f"Response truncated due to length limit for {model}")
+        logger.error(f"Response truncated due to length limit (finish_reason=length) for {model}")
+        raise TruncatedResponseError(
+            f"Response truncated due to length limit (finish_reason=length) for {model}"
+        )
 
     return content
 

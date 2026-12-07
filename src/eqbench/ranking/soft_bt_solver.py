@@ -307,15 +307,28 @@ def normalize_elo_scores(
     raw_scores: Dict[str, float],
     anchor_models: Optional[Dict[str, float]] = None,
 ) -> Dict[str, float]:
-    """Linearly map raw ratings to fixed anchor-model target scores."""
+    """Map raw ratings to fixed anchor-model target scores.
+
+    With 2+ valid anchors, applies linear scaling + shift. With 1 valid anchor,
+    preserves the Soft-BT Elo logistic scale (scale = 1.0) and translates all
+    scores so the anchor lands at its target rating. With 0 valid anchors,
+    returns raw scores unchanged.
+    """
     anchors = DEFAULT_ANCHOR_MODELS if anchor_models is None else anchor_models
     valid = {
         model: target
         for model, target in anchors.items()
         if model in raw_scores and isinstance(raw_scores.get(model), (int, float))
     }
-    if len(valid) < 2:
+    if not valid:
         return dict(raw_scores)
+    if len(valid) == 1:
+        (model_a, target_a), = valid.items()
+        shift = target_a - raw_scores[model_a]
+        return {
+            model: score + shift if isinstance(score, (int, float)) else score
+            for model, score in raw_scores.items()
+        }
     (model_a, target_a), (model_b, target_b) = list(valid.items())[:2]
     raw_a, raw_b = raw_scores[model_a], raw_scores[model_b]
     scale = 1.0 if abs(raw_a - raw_b) < 1e-6 else (target_a - target_b) / (raw_a - raw_b)

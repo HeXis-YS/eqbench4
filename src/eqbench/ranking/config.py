@@ -109,9 +109,10 @@ RANK_WINDOW: int = 16
 # Seeded RNG for deterministic matchup selection
 rng = random.Random(42)
 
-# Default anchor models for ELO normalization
-# These should be models with stable, known performance levels
+# Default anchor models for ELO normalization.
+# Single-anchor entries preserve the Soft-BT logistic scale and shift ratings
+# so the anchor sits at its target score; raw `elo` is always kept alongside
+# `elo_norm`.
 DEFAULT_ANCHOR_MODELS: dict[str, float] = {
-    "o3": 1500,
-    "meta-llama/llama-3.2-1b-instruct": 200,
+    "deepseek/deepseek-v4-pro-0813": 1500.0,
 }

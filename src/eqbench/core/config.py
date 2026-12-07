@@ -140,26 +140,53 @@ class ModelConfig:
     reasoning_effort: str | None = None
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "ModelConfig":
+    def from_dict(
+        cls,
+        d: dict[str, Any],
+        model_creds: dict[str, ModelCredentials] | None = None,
+    ) -> "ModelConfig":
         """Create ModelConfig from a dictionary (e.g., from YAML).
 
-        Requires model, api_key, and base_url to be present. No fallbacks.
+        If ``model_creds`` contains credentials for ``model``, omitted fields
+        (such as ``api_key``, ``base_url``, ``provider``) inherit from those
+        credentials while explicit keys in ``d`` (such as role-specific
+        ``reasoning_effort``) override them.
         """
         model = d.get("model")
-        api_key = d.get("api_key")
-        base_url = d.get("base_url")
-
         if not model:
             raise ValueError("model is required in model config")
+
+        base_creds = model_creds.get(model) if model_creds else None
+        api_key = d.get("api_key") or (base_creds.api_key if base_creds else None)
+        base_url = d.get("base_url") or (base_creds.base_url if base_creds else None)
+
         if not api_key:
             raise ValueError(f"api_key is required for model '{model}'")
         if not base_url:
             raise ValueError(f"base_url is required for model '{model}'")
 
-        backend = d.get("backend") or _infer_backend(base_url)
+        backend = d.get("backend") or (base_creds.backend if base_creds else _infer_backend(base_url))
         input_cost, output_cost = _extract_pricing(d)
-        provider = d.get("provider")
-        reasoning_effort = d.get("reasoning_effort")
+        if input_cost is None and base_creds is not None:
+            input_cost = base_creds.input_cost_per_million
+        if output_cost is None and base_creds is not None:
+            output_cost = base_creds.output_cost_per_million
+
+        if "provider" in d:
+            provider = dict(d["provider"]) if isinstance(d["provider"], dict) else None
+        elif base_creds and base_creds.provider:
+            provider = dict(base_creds.provider)
+        else:
+            provider = None
+
+        if "reasoning_effort" in d:
+            raw_effort = d["reasoning_effort"]
+            reasoning_effort = str(raw_effort) if raw_effort is not None else None
+        elif base_creds is not None:
+            reasoning_effort = base_creds.reasoning_effort
+        else:
+            reasoning_effort = None
+
         return cls(
             model=model,
             api_key=api_key,
@@ -167,8 +194,8 @@ class ModelConfig:
             backend=backend,
             input_cost_per_million=input_cost,
             output_cost_per_million=output_cost,
-            provider=dict(provider) if isinstance(provider, dict) else None,
-            reasoning_effort=str(reasoning_effort) if reasoning_effort is not None else None,
+            provider=provider,
+            reasoning_effort=reasoning_effort,
         )
 
     @classmethod
@@ -216,27 +243,55 @@ class JudgeConfig:
     input_cost_per_million: float | None = None
     output_cost_per_million: float | None = None
     provider: dict[str, Any] | None = None
+    reasoning_effort: str | None = None
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "JudgeConfig":
+    def from_dict(
+        cls,
+        d: dict[str, Any],
+        model_creds: dict[str, ModelCredentials] | None = None,
+    ) -> "JudgeConfig":
         """Create JudgeConfig from a dictionary (e.g., from YAML).
 
-        Requires model, api_key, and base_url to be present. No fallbacks.
+        If ``model_creds`` contains credentials for ``model``, omitted fields
+        inherit from those credentials while explicit keys in ``d`` (such as
+        role-specific ``reasoning_effort``) override them.
         """
         model = d.get("model")
-        api_key = d.get("api_key")
-        base_url = d.get("base_url")
-
         if not model:
             raise ValueError("model is required in judge config")
+
+        base_creds = model_creds.get(model) if model_creds else None
+        api_key = d.get("api_key") or (base_creds.api_key if base_creds else None)
+        base_url = d.get("base_url") or (base_creds.base_url if base_creds else None)
+
         if not api_key:
             raise ValueError(f"api_key is required for judge model '{model}'")
         if not base_url:
             raise ValueError(f"base_url is required for judge model '{model}'")
 
-        backend = d.get("backend") or _infer_backend(base_url)
+        backend = d.get("backend") or (base_creds.backend if base_creds else _infer_backend(base_url))
         input_cost, output_cost = _extract_pricing(d)
-        provider = d.get("provider")
+        if input_cost is None and base_creds is not None:
+            input_cost = base_creds.input_cost_per_million
+        if output_cost is None and base_creds is not None:
+            output_cost = base_creds.output_cost_per_million
+
+        if "provider" in d:
+            provider = dict(d["provider"]) if isinstance(d["provider"], dict) else None
+        elif base_creds and base_creds.provider:
+            provider = dict(base_creds.provider)
+        else:
+            provider = None
+
+        if "reasoning_effort" in d:
+            raw_effort = d["reasoning_effort"]
+            reasoning_effort = str(raw_effort) if raw_effort is not None else None
+        elif base_creds is not None:
+            reasoning_effort = base_creds.reasoning_effort
+        else:
+            reasoning_effort = None
+
         return cls(
             model=model,
             api_key=api_key,
@@ -244,7 +299,8 @@ class JudgeConfig:
             backend=backend,
             input_cost_per_million=input_cost,
             output_cost_per_million=output_cost,
-            provider=dict(provider) if isinstance(provider, dict) else None,
+            provider=provider,
+            reasoning_effort=reasoning_effort,
         )
 
     @classmethod
@@ -277,6 +333,7 @@ class JudgeConfig:
             input_cost_per_million=creds.input_cost_per_million,
             output_cost_per_million=creds.output_cost_per_million,
             provider=dict(creds.provider) if creds.provider else None,
+            reasoning_effort=creds.reasoning_effort,
         )
 
 
@@ -293,6 +350,7 @@ class EvalConfig:
     # Ensemble modes
     persona_model_ensemble_mode: EnsembleMode = "split"
     judge_model_ensemble_mode: EnsembleMode = "split"
+    pairwise_ensemble_mode: EnsembleMode = "split"
 
     # Run parameters
     run_id: str = "1"
@@ -408,6 +466,7 @@ def load_config(
     # Ensemble modes
     persona_model_ensemble_mode: str | None = None,
     judge_model_ensemble_mode: str | None = None,
+    pairwise_ensemble_mode: str | None = None,
     # Run parameters
     num_turns: int = 8,
     max_scenarios: int | None = 120,
@@ -471,12 +530,12 @@ def load_config(
                 continue
             persona_model_cfgs.append(ModelConfig.from_model_id(model_name, model_creds))
     else:
-        # Load from config: supports model_creds ID strings or complete inline dicts
+        # Load from config: supports model_creds ID strings or role override/inline dicts
         for pm_config in yaml_config.get("persona_models") or []:
             if isinstance(pm_config, str):
                 persona_model_cfgs.append(ModelConfig.from_model_id(pm_config, model_creds))
             else:
-                persona_model_cfgs.append(ModelConfig.from_dict(pm_config))
+                persona_model_cfgs.append(ModelConfig.from_dict(pm_config, model_creds=model_creds))
 
     if not persona_model_cfgs:
         raise ValueError("No persona models configured. Add persona_models to config.yaml or use --persona-models.")
@@ -492,7 +551,7 @@ def load_config(
         if isinstance(eval_config, str):
             evaluated_cfg = ModelConfig.from_model_id(eval_config, model_creds)
         else:
-            evaluated_cfg = ModelConfig.from_dict(eval_config)
+            evaluated_cfg = ModelConfig.from_dict(eval_config, model_creds=model_creds)
 
     # Build judge model configs
     judge_cfgs: list[JudgeConfig] = []
@@ -505,12 +564,12 @@ def load_config(
                 continue
             judge_cfgs.append(JudgeConfig.from_model_id(model_name, model_creds))
     else:
-        # Load from config: supports model_creds ID strings or complete inline dicts
+        # Load from config: supports model_creds ID strings or role override/inline dicts
         for jm_config in yaml_config.get("judge_models") or []:
             if isinstance(jm_config, str):
                 judge_cfgs.append(JudgeConfig.from_model_id(jm_config, model_creds))
             else:
-                judge_cfgs.append(JudgeConfig.from_dict(jm_config))
+                judge_cfgs.append(JudgeConfig.from_dict(jm_config, model_creds=model_creds))
 
     # Optional dedicated pairwise ELO judge configs from YAML
     pairwise_judge_cfgs: list[JudgeConfig] = []
@@ -518,17 +577,20 @@ def load_config(
         if isinstance(pj_config, str):
             pairwise_judge_cfgs.append(JudgeConfig.from_model_id(pj_config, model_creds))
         else:
-            pairwise_judge_cfgs.append(JudgeConfig.from_dict(pj_config))
+            pairwise_judge_cfgs.append(JudgeConfig.from_dict(pj_config, model_creds=model_creds))
 
     # Ensemble modes (CLI overrides config)
     persona_ensemble: EnsembleMode = persona_model_ensemble_mode or yaml_config.get("persona_model_ensemble_mode", "split")
     judge_ensemble: EnsembleMode = judge_model_ensemble_mode or yaml_config.get("judge_model_ensemble_mode", "split")
+    pairwise_ensemble: EnsembleMode = pairwise_ensemble_mode or yaml_config.get("pairwise_ensemble_mode", "split")
 
     # Validate ensemble modes
     if persona_ensemble not in ("split", "stack"):
         raise ValueError(f"Invalid persona_model_ensemble_mode: {persona_ensemble}. Must be 'split' or 'stack'.")
     if judge_ensemble not in ("split", "stack"):
         raise ValueError(f"Invalid judge_model_ensemble_mode: {judge_ensemble}. Must be 'split' or 'stack'.")
+    if pairwise_ensemble not in ("split", "stack"):
+        raise ValueError(f"Invalid pairwise_ensemble_mode: {pairwise_ensemble}. Must be 'split' or 'stack'.")
 
     # Validate stack mode constraints
     if persona_ensemble == "stack" and len(persona_model_cfgs) != convos_per_scenario:
@@ -576,6 +638,7 @@ def load_config(
         pairwise_judges=pairwise_judge_cfgs,
         persona_model_ensemble_mode=persona_ensemble,
         judge_model_ensemble_mode=judge_ensemble,
+        pairwise_ensemble_mode=pairwise_ensemble,
         run_id=run_id,
         num_turns=num_turns,
         max_scenarios=max_scenarios,

@@ -8,9 +8,14 @@
 #     --output results/zh/qwen3.6-27b.json
 #
 # Policy:
-# - Evaluated models run on Featherless FP8 endpoint with reasoning_effort=xhigh.
-# - Judges & simulated user run on OpenRouter with strict provider locks and
-#   unrestricted native reasoning (no client-side max_tokens cap).
+# - Temperature is omitted for all roles (each model uses its native default).
+# - Evaluated models run on Featherless endpoint with explicit reasoning_effort=xhigh.
+# - Judges & simulated user run on OpenRouter with strict provider locks, no
+#   client-side max_tokens cap, and explicit role-level reasoning_effort=max
+#   (isolated from model_creds so evaluated models are unaffected). Note: requested
+#   gateway effort is recorded explicitly and is not treated as proof of upstream
+#   provider-internal effective effort.
+# - Truncated responses (finish_reason=length) fail explicitly.
 
 api:
   max_retries: 7
@@ -94,25 +99,38 @@ model_creds:
     max_concurrency: 2
 
 persona_models:
-  - deepseek/deepseek-v4-pro-0813
+  - model: deepseek/deepseek-v4-pro-0813
+    reasoning_effort: max
 
 evaluated_model: null
 
-# Pointwise rubric judges
+# Pointwise rubric judges (all 4 judges in stack mode, explicit max effort)
 judge_models:
-  - z-ai/glm-5.3
+  - model: deepseek/deepseek-v4-pro-0813
+    reasoning_effort: max
+  - model: z-ai/glm-5.3
+    reasoning_effort: max
+  - model: thinkingmachines/inkling
+    reasoning_effort: max
+  - model: amazon/ergo-1.0
+    reasoning_effort: max
 
-# Pairwise ELO judges (2+2 CN/US open-weight panel)
+# Pairwise ELO judges (2+2 CN/US open-weight panel in stack mode, explicit max effort)
 pairwise_judges:
-  - deepseek/deepseek-v4-pro-0813
-  - z-ai/glm-5.3
-  - thinkingmachines/inkling
-  - amazon/ergo-1.0
+  - model: deepseek/deepseek-v4-pro-0813
+    reasoning_effort: max
+  - model: z-ai/glm-5.3
+    reasoning_effort: max
+  - model: thinkingmachines/inkling
+    reasoning_effort: max
+  - model: amazon/ergo-1.0
+    reasoning_effort: max
 
 persona_model_ensemble_mode: split
-judge_model_ensemble_mode: split
+judge_model_ensemble_mode: stack
+pairwise_ensemble_mode: stack
 
-enable_model_summary: true
+enable_model_summary: false
 summary_model: z-ai/glm-5.3
 summary_max_transcripts: 20
 summary_parallelism: 0

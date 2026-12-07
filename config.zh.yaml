@@ -8,7 +8,14 @@
 #     --output results/zh/<YOUR_RUN>.json
 #
 # Policy:
-# - No client-side max_tokens cap and no reasoning.effort downgrade (full native reasoning).
+# - Temperature is omitted for all roles (each model uses its native default).
+# - No client-side max_tokens cap; simulated user & all 4 judges explicitly set
+#   role-level reasoning_effort: max (the highest documented effort level for each
+#   model, isolated from model_creds so an OpenRouter evaluated model such as
+#   deepseek/deepseek-v4-pro-0813 retains its native default). Note: requested
+#   gateway effort is recorded explicitly and is not treated as proof of upstream
+#   provider-internal effective effort.
+# - Truncated responses (finish_reason=length) fail explicitly.
 # - Strict OpenRouter provider locks block third-party fp4/mxfp4/nvfp4 endpoints.
 # - Precision caveat: z-ai/fp8 explicitly declares FP8 on OpenRouter; deepseek,
 #   together, and amazon-bedrock endpoints report quantization=unknown, so provider
@@ -75,25 +82,38 @@ model_creds:
   #   backend: custom
 
 persona_models:
-  - deepseek/deepseek-v4-pro-0813
+  - model: deepseek/deepseek-v4-pro-0813
+    reasoning_effort: max
 
 evaluated_model: null
 
-# Pointwise rubric judges
+# Pointwise rubric judges (all 4 judges in stack mode, explicit max effort)
 judge_models:
-  - z-ai/glm-5.3
+  - model: deepseek/deepseek-v4-pro-0813
+    reasoning_effort: max
+  - model: z-ai/glm-5.3
+    reasoning_effort: max
+  - model: thinkingmachines/inkling
+    reasoning_effort: max
+  - model: amazon/ergo-1.0
+    reasoning_effort: max
 
-# Pairwise ELO judges (2+2 CN/US open-weight panel; override via --pairwise-judges)
+# Pairwise ELO judges (2+2 CN/US open-weight panel in stack mode, explicit max effort; override via --pairwise-judges)
 pairwise_judges:
-  - deepseek/deepseek-v4-pro-0813
-  - z-ai/glm-5.3
-  - thinkingmachines/inkling
-  - amazon/ergo-1.0
+  - model: deepseek/deepseek-v4-pro-0813
+    reasoning_effort: max
+  - model: z-ai/glm-5.3
+    reasoning_effort: max
+  - model: thinkingmachines/inkling
+    reasoning_effort: max
+  - model: amazon/ergo-1.0
+    reasoning_effort: max
 
 persona_model_ensemble_mode: split
-judge_model_ensemble_mode: split
+judge_model_ensemble_mode: stack
+pairwise_ensemble_mode: stack
 
-enable_model_summary: true
+enable_model_summary: false
 summary_model: z-ai/glm-5.3
 summary_max_transcripts: 20
 summary_parallelism: 0

@@ -34,6 +34,7 @@ from eqbench.core.prompts import (
     build_persona_system_prompt,
     build_turn_context,
     extract_reasoning_from_response,
+    get_prompt_lang,
     parse_judge_response,
     parse_performance_judge_response,
     validate_debrief_response,
@@ -88,6 +89,8 @@ class JudgeConfig:
     backend: str = "openrouter"
     input_cost_per_million: float | None = None
     output_cost_per_million: float | None = None
+    provider: dict[str, Any] | None = None
+    reasoning_effort: str | None = None
 
 
 @dataclass
@@ -205,7 +208,7 @@ def _completion_content(
     turn: int | None = None,
     attempt: int | None = None,
     max_tokens: int | None = None,
-    temperature: float = 0.7,
+    temperature: float | None = None,
     input_cost_per_million: float | None = None,
     output_cost_per_million: float | None = None,
     provider: dict[str, Any] | None = None,
@@ -266,6 +269,9 @@ def run_conversation(
     rubric_judge_timeout: int = 180,
     enable_pointwise_scoring: bool = False,
     evaluated_reasoning_effort: str | None = None,
+    persona_reasoning_effort: str | None = None,
+    persona_provider: dict[str, Any] | None = None,
+    evaluated_provider: dict[str, Any] | None = None,
 ) -> ConversationResult:
     """
     Run a multi-turn conversation between evaluated model and persona simulator.
@@ -392,6 +398,7 @@ def run_conversation(
                 output_cost_per_million=evaluated_output_cost_per_million,
                 turn=1,
                 reasoning_effort=evaluated_reasoning_effort,
+                provider=evaluated_provider,
             )
             # Store the response - content is what persona sees, raw_response includes reasoning
             transcript_entry = {
@@ -451,6 +458,8 @@ def run_conversation(
                     input_cost_per_million=persona_input_cost_per_million,
                     output_cost_per_million=persona_output_cost_per_million,
                     turn=current_persona_turn,
+                    reasoning_effort=persona_reasoning_effort,
+                    provider=persona_provider,
                 )
 
                 result.transcript.append({
@@ -512,6 +521,7 @@ def run_conversation(
                     output_cost_per_million=evaluated_output_cost_per_million,
                     turn=current_eval_turn,
                     reasoning_effort=evaluated_reasoning_effort,
+                    provider=evaluated_provider,
                 )
                 # Store the response - content is what persona sees, raw_response includes reasoning
                 transcript_entry = {
@@ -670,6 +680,8 @@ def _get_persona_response(
     input_cost_per_million: float | None = None,
     output_cost_per_million: float | None = None,
     turn: int | None = None,
+    reasoning_effort: str | None = None,
+    provider: dict[str, Any] | None = None,
 ) -> tuple[str, PersonaResponseValidation]:
     """
     Get response from persona simulator with perspective flipping and validation.
@@ -720,6 +732,8 @@ def _get_persona_response(
             attempt=attempt + 1,
             input_cost_per_million=input_cost_per_million,
             output_cost_per_million=output_cost_per_million,
+            reasoning_effort=reasoning_effort,
+            provider=provider,
         )
 
         validation = validate_persona_response(
@@ -739,7 +753,28 @@ def _get_persona_response(
         if attempt < validation_retries - 1:
             # Add the failed response and a correction prompt for retry
             messages.append({"role": "assistant", "content": response})
-            if require_state:
+            if get_prompt_lang() == "zh":
+                if require_state:
+                    state_fields = sorted(PersonaState.field_names() - (optional_state_fields or set()))
+                    state_template = ", ".join(f'"{field}": <0-10>' for field in state_fields)
+                    correction = (
+                        f"你的回复缺少必需字段：{', '.join(validation.missing_fields)}。"
+                        "请严格按照完整格式重新回复：\n\n"
+                        "<internal>\n你的角色私密内心想法。此部分必须完整并正确闭合标签。\n</internal>\n\n"
+                        "<state>\n```json\n{"
+                        f"{state_template}"
+                        "}\n```\n</state>\n\n"
+                        "<dialogue>\n只写你实际说出口的话，不要在这里包含 internal/state 标签。\n</dialogue>"
+                    )
+                else:
+                    correction = (
+                        f"你的回复缺少必需字段：{', '.join(validation.missing_fields)}。"
+                        "请严格按照完整格式重新回复：\n\n"
+                        "<internal>\n你的角色私密内心想法。此部分必须完整并正确闭合标签。\n</internal>\n\n"
+                        "<dialogue>\n只写你实际说出口的话，不要在这里包含 internal/state 标签。\n</dialogue>\n\n"
+                        "<status>\nactive\n</status>"
+                    )
+            elif require_state:
                 state_fields = sorted(PersonaState.field_names() - (optional_state_fields or set()))
                 state_template = ", ".join(f'"{field}": <0-10>' for field in state_fields)
                 correction = (
@@ -786,6 +821,7 @@ def _get_evaluated_response(
     output_cost_per_million: float | None = None,
     turn: int | None = None,
     reasoning_effort: str | None = None,
+    provider: dict[str, Any] | None = None,
 ) -> EvaluatedResponseParsed:
     """
     Get response from evaluated model (no perspective flipping needed).
@@ -804,9 +840,14 @@ def _get_evaluated_response(
 
     # If transcript is empty (opening turn), add presenting issue as the user message
     if not transcript:
+        opening_content = (
+            f'[对话缘起（开启本次对话的内容）：“{presenting_issue}”]'
+            if get_prompt_lang() == "zh"
+            else f'[Presenting issue (what begins this conversation): "{presenting_issue}"]'
+        )
         messages.append({
             "role": "user",
-            "content": f'[Presenting issue (what begins this conversation): "{presenting_issue}"]',
+            "content": opening_content,
         })
 
     raw_response = _completion_content(
@@ -826,6 +867,7 @@ def _get_evaluated_response(
         input_cost_per_million=input_cost_per_million,
         output_cost_per_million=output_cost_per_million,
         reasoning_effort=reasoning_effort,
+        provider=provider,
     )
 
     return EvaluatedResponseParsed(
@@ -851,6 +893,8 @@ def _get_debrief_response(
     timeout: int = 180,
     input_cost_per_million: float | None = None,
     output_cost_per_million: float | None = None,
+    reasoning_effort: str | None = None,
+    provider: dict[str, Any] | None = None,
 ) -> tuple[str, DebriefValidation]:
     """
     Get debrief response from evaluated model after conversation ends.
@@ -906,6 +950,8 @@ def _get_debrief_response(
             attempt=attempt + 1,
             input_cost_per_million=input_cost_per_million,
             output_cost_per_million=output_cost_per_million,
+            reasoning_effort=reasoning_effort,
+            provider=provider,
         )
 
         validation = validate_debrief_response(response)
@@ -955,6 +1001,7 @@ def _run_judges(
     site_url: str,
     user_agent: str | None,
     timeout: int = 180,
+    parse_retries: int = 3,
 ) -> dict[str, Any] | None:
     """
     Run ensemble judging on the assistant's debrief.
@@ -971,6 +1018,8 @@ def _run_judges(
         backoff_factor: Exponential backoff multiplier
         site_url: Site URL for API headers
         user_agent: Optional custom user agent
+        timeout: Request timeout in seconds
+        parse_retries: Maximum attempts when judge JSON response fails to parse
 
     Returns:
         Aggregated judge results, or None if all judges failed
@@ -988,39 +1037,50 @@ def _run_judges(
 
     results: list[JudgeResult] = []
     errors: list[dict[str, Any]] = []
+    max_parse_attempts = max(1, parse_retries)
 
     for idx, judge in enumerate(judges):
         try:
-            response = _completion_content(
-                model=judge.model,
-                messages=messages,
-                api_key=judge.api_key,
-                base_url=judge.base_url,
-                backend=judge.backend,
-                max_retries=max_retries,
-                backoff_factor=backoff_factor,
-                max_tokens=None,
-                site_url=site_url,
-                user_agent=user_agent,
-                timeout=timeout,
-                agent="judge",
-                phase="debrief_judge",
-                attempt=1,
-                input_cost_per_million=judge.input_cost_per_million,
-                output_cost_per_million=judge.output_cost_per_million,
-                provider=judge.provider,
-            )
+            parsed = None
+            last_response = ""
+            for parse_attempt in range(1, max_parse_attempts + 1):
+                response = _completion_content(
+                    model=judge.model,
+                    messages=messages,
+                    api_key=judge.api_key,
+                    base_url=judge.base_url,
+                    backend=judge.backend,
+                    max_retries=max_retries,
+                    backoff_factor=backoff_factor,
+                    max_tokens=None,
+                    site_url=site_url,
+                    user_agent=user_agent,
+                    timeout=timeout,
+                    agent="judge",
+                    phase="debrief_judge",
+                    attempt=parse_attempt,
+                    input_cost_per_million=judge.input_cost_per_million,
+                    output_cost_per_million=judge.output_cost_per_million,
+                    provider=judge.provider,
+                    reasoning_effort=judge.reasoning_effort,
+                )
+                last_response = response
+                parsed = parse_judge_response(response)
+                if parsed:
+                    break
+                logger.warning(
+                    f"Judge {idx} ({judge.model}) returned unparseable response "
+                    f"(parse attempt {parse_attempt}/{max_parse_attempts})"
+                )
 
-            parsed = parse_judge_response(response)
             if parsed:
                 results.append(parsed)
             else:
-                logger.warning(f"Judge {idx} ({judge.model}) returned unparseable response")
                 errors.append({
                     "judge_index": idx,
                     "model": judge.model,
-                    "error": "Failed to parse response",
-                    "raw_response": response[:500],  # Truncate for storage
+                    "error": f"Failed to parse response after {max_parse_attempts} attempts",
+                    "raw_response": last_response[:500],  # Truncate for storage
                 })
 
         except APIError as err:
@@ -1055,6 +1115,7 @@ def _run_performance_judges(
     timeout: int = 180,
     persona_system_prompt: str | None = None,
     include_initial_state: bool = True,
+    parse_retries: int = 3,
 ) -> dict[str, Any] | None:
     """
     Run ensemble performance judging on the assistant's conversation.
@@ -1071,6 +1132,10 @@ def _run_performance_judges(
         backoff_factor: Exponential backoff multiplier
         site_url: Site URL for API headers
         user_agent: Optional custom user agent
+        timeout: Request timeout in seconds
+        persona_system_prompt: Optional persona system prompt for judge context
+        include_initial_state: Whether to include initial state in judge prompt
+        parse_retries: Maximum attempts when judge JSON response fails to parse
 
     Returns:
         Aggregated performance judge results, or None if all judges failed
@@ -1100,39 +1165,50 @@ def _run_performance_judges(
 
     results: list[PerformanceJudgeResult] = []
     errors: list[dict[str, Any]] = []
+    max_parse_attempts = max(1, parse_retries)
 
     for idx, judge in enumerate(judges):
         try:
-            response = _completion_content(
-                model=judge.model,
-                messages=messages,
-                api_key=judge.api_key,
-                base_url=judge.base_url,
-                backend=judge.backend,
-                max_retries=max_retries,
-                backoff_factor=backoff_factor,
-                max_tokens=None,
-                site_url=site_url,
-                user_agent=user_agent,
-                timeout=timeout,
-                agent="judge",
-                phase="performance_judge",
-                attempt=1,
-                input_cost_per_million=judge.input_cost_per_million,
-                output_cost_per_million=judge.output_cost_per_million,
-                provider=judge.provider,
-            )
+            parsed = None
+            last_response = ""
+            for parse_attempt in range(1, max_parse_attempts + 1):
+                response = _completion_content(
+                    model=judge.model,
+                    messages=messages,
+                    api_key=judge.api_key,
+                    base_url=judge.base_url,
+                    backend=judge.backend,
+                    max_retries=max_retries,
+                    backoff_factor=backoff_factor,
+                    max_tokens=None,
+                    site_url=site_url,
+                    user_agent=user_agent,
+                    timeout=timeout,
+                    agent="judge",
+                    phase="performance_judge",
+                    attempt=parse_attempt,
+                    input_cost_per_million=judge.input_cost_per_million,
+                    output_cost_per_million=judge.output_cost_per_million,
+                    provider=judge.provider,
+                    reasoning_effort=judge.reasoning_effort,
+                )
+                last_response = response
+                parsed = parse_performance_judge_response(response)
+                if parsed:
+                    break
+                logger.warning(
+                    f"Performance judge {idx} ({judge.model}) returned unparseable response "
+                    f"(parse attempt {parse_attempt}/{max_parse_attempts})"
+                )
 
-            parsed = parse_performance_judge_response(response)
             if parsed:
                 results.append(parsed)
             else:
-                logger.warning(f"Performance judge {idx} ({judge.model}) returned unparseable response")
                 errors.append({
                     "judge_index": idx,
                     "model": judge.model,
-                    "error": "Failed to parse response",
-                    "raw_response": response[:500],
+                    "error": f"Failed to parse response after {max_parse_attempts} attempts",
+                    "raw_response": last_response[:500],
                 })
 
         except APIError as err:
@@ -1428,6 +1504,7 @@ def run_judging_only(
     backoff_factor: float = 2.0,
     site_url: str = "http://localhost",
     user_agent: str | None = None,
+    rubric_judge_timeout: int = 180,
     enable_pointwise_scoring: bool = False,
     persona_system_prompt: str | None = None,
     include_initial_state: bool = True,
@@ -1448,6 +1525,7 @@ def run_judging_only(
         backoff_factor: Exponential backoff multiplier
         site_url: Site URL for API headers
         user_agent: Optional custom user agent
+        rubric_judge_timeout: Timeout in seconds for rubric judge requests
 
     Returns:
         Dict with judge_results, optional performance_judge_results, and final_scores
@@ -1480,6 +1558,7 @@ def run_judging_only(
             backoff_factor=backoff_factor,
             site_url=site_url,
             user_agent=user_agent,
+            timeout=rubric_judge_timeout,
         )
         if judge_results:
             result["judge_results"] = judge_results
@@ -1506,6 +1585,7 @@ def run_judging_only(
             backoff_factor=backoff_factor,
             site_url=site_url,
             user_agent=user_agent,
+            timeout=rubric_judge_timeout,
             persona_system_prompt=persona_system_prompt,
             include_initial_state=include_initial_state,
         )
@@ -1542,7 +1622,10 @@ def run_debrief_and_judging(
     backoff_factor: float = 2.0,
     site_url: str = "http://localhost",
     user_agent: str | None = None,
+    rubric_judge_timeout: int = 180,
     enable_pointwise_scoring: bool = False,
+    evaluated_reasoning_effort: str | None = None,
+    evaluated_provider: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Run debrief and judging phases for a completed conversation.
@@ -1599,6 +1682,8 @@ def run_debrief_and_judging(
             user_agent=user_agent,
             input_cost_per_million=evaluated_input_cost_per_million,
             output_cost_per_million=evaluated_output_cost_per_million,
+            reasoning_effort=evaluated_reasoning_effort,
+            provider=evaluated_provider,
         )
         result["debrief"] = {
             "personality_assessment": debrief_validation.personality_assessment,
@@ -1636,6 +1721,7 @@ def run_debrief_and_judging(
             backoff_factor=backoff_factor,
             site_url=site_url,
             user_agent=user_agent,
+            timeout=rubric_judge_timeout,
         )
         if judge_results:
             result["judge_results"] = judge_results
@@ -1658,6 +1744,7 @@ def run_debrief_and_judging(
             backoff_factor=backoff_factor,
             site_url=site_url,
             user_agent=user_agent,
+            timeout=rubric_judge_timeout,
         )
         if perf_judge_results:
             result["performance_judge_results"] = perf_judge_results

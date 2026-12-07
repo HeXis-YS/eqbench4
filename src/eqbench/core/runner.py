@@ -339,6 +339,8 @@ def worker(
                 backend=j.backend,
                 input_cost_per_million=j.input_cost_per_million,
                 output_cost_per_million=j.output_cost_per_million,
+                provider=dict(j.provider) if j.provider else None,
+                reasoning_effort=j.reasoning_effort,
             )
             for j in judge_configs
         ]
@@ -371,6 +373,9 @@ def worker(
             rubric_judge_timeout=config.rubric_judge_timeout,
             enable_pointwise_scoring=config.enable_pointwise_scoring,
             evaluated_reasoning_effort=config.evaluated_model.reasoning_effort,
+            persona_reasoning_effort=persona_model_config.reasoning_effort,
+            persona_provider=dict(persona_model_config.provider) if persona_model_config.provider else None,
+            evaluated_provider=dict(config.evaluated_model.provider) if config.evaluated_model.provider else None,
         )
 
         # Final save with completion timestamp
@@ -450,7 +455,9 @@ def run_evaluation(config: EvalConfig) -> dict[str, Any]:
     if config.redo_judging:
         return _run_redo_judging(config, results_manager)
 
-    # Collect configured model endpoint & provider routing metadata (no secrets)
+    # Collect configured model endpoint & provider routing metadata (no secrets).
+    # Per-role reasoning_effort is tracked separately in role_reasoning_effort so
+    # a model shared across evaluated / persona / judge roles cannot clobber another role.
     configured_endpoints: dict[str, dict[str, Any]] = {}
     for mcfg in [
         config.evaluated_model,
@@ -462,15 +469,24 @@ def run_evaluation(config: EvalConfig) -> dict[str, Any]:
             "base_url": mcfg.base_url,
             "backend": mcfg.backend,
             "provider_lock": dict(mcfg.provider) if mcfg.provider else None,
-            "reasoning_effort": getattr(mcfg, "reasoning_effort", None),
         }
     if config.summary_model and config.summary_model in config.model_creds:
         screds = config.model_creds[config.summary_model]
-        configured_endpoints[config.summary_model] = {
-            "base_url": screds.base_url,
-            "backend": screds.backend,
-            "provider_lock": dict(screds.provider) if screds.provider else None,
-        }
+        configured_endpoints.setdefault(
+            config.summary_model,
+            {
+                "base_url": screds.base_url,
+                "backend": screds.backend,
+                "provider_lock": dict(screds.provider) if screds.provider else None,
+            },
+        )
+
+    role_reasoning_effort = {
+        "evaluated": config.evaluated_model.reasoning_effort,
+        "persona": {pm.model: pm.reasoning_effort for pm in config.persona_models},
+        "judges": {j.model: j.reasoning_effort for j in config.judges},
+        "pairwise_judges": {j.model: j.reasoning_effort for j in config.pairwise_judges},
+    }
 
     # Save run metadata
     run_meta = {
@@ -483,7 +499,9 @@ def run_evaluation(config: EvalConfig) -> dict[str, Any]:
         "pairwise_judges": [j.model for j in config.pairwise_judges],
         "summary_model": config.summary_model,
         "judge_model_ensemble_mode": config.judge_model_ensemble_mode,
+        "pairwise_ensemble_mode": config.pairwise_ensemble_mode,
         "configured_endpoints": configured_endpoints,
+        "role_reasoning_effort": role_reasoning_effort,
         "num_turns": config.num_turns,
         "max_scenarios": config.max_scenarios,
         "convos_per_scenario": config.convos_per_scenario,
@@ -600,6 +618,8 @@ def redo_judging_worker(
             backend=j.backend,
             input_cost_per_million=j.input_cost_per_million,
             output_cost_per_million=j.output_cost_per_million,
+            provider=dict(j.provider) if j.provider else None,
+            reasoning_effort=j.reasoning_effort,
         )
         for j in source_judges
     ] if source_judges else None
@@ -620,6 +640,7 @@ def redo_judging_worker(
             backoff_factor=config.backoff_factor,
             site_url=config.site_url,
             user_agent=config.user_agent,
+            rubric_judge_timeout=config.rubric_judge_timeout,
             enable_pointwise_scoring=config.enable_pointwise_scoring,
             persona_system_prompt=persona_system_prompt,
             include_initial_state=include_initial_state,
