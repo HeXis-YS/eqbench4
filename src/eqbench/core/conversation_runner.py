@@ -113,21 +113,42 @@ SaveCallback = Callable[["ConversationResult"], None] | None
 
 
 def summarize_api_calls(api_calls: list[dict[str, Any]]) -> dict[str, Any]:
-    """Aggregate API call costs for storage in result records."""
+    """Aggregate API call costs and observed providers for storage in result records."""
     total = 0.0
     missing_cost_count = 0
     by_model: dict[str, float] = {}
     by_agent: dict[str, float] = {}
     by_phase: dict[str, float] = {}
+    providers_by_model: dict[str, dict[str, Any]] = {}
 
     for call in api_calls:
+        model = call.get("model") or "unknown"
+        provider = call.get("provider") or "<unspecified>"
+        sys_fp = call.get("system_fingerprint")
+        backend = call.get("backend")
+
+        entry = providers_by_model.setdefault(
+            model,
+            {
+                "call_count": 0,
+                "providers": {},
+                "system_fingerprints": [],
+                "backends": [],
+            },
+        )
+        entry["call_count"] += 1
+        entry["providers"][provider] = entry["providers"].get(provider, 0) + 1
+        if sys_fp and sys_fp not in entry["system_fingerprints"]:
+            entry["system_fingerprints"].append(sys_fp)
+        if backend and backend not in entry["backends"]:
+            entry["backends"].append(backend)
+
         cost = call.get("cost_usd")
         if cost is None:
             missing_cost_count += 1
             continue
         cost = float(cost)
         total += cost
-        model = call.get("model") or "unknown"
         agent = call.get("agent") or "unknown"
         phase = call.get("phase") or "unknown"
         by_model[model] = by_model.get(model, 0.0) + cost
@@ -142,6 +163,7 @@ def summarize_api_calls(api_calls: list[dict[str, Any]]) -> dict[str, Any]:
         "by_model": by_model,
         "by_agent": by_agent,
         "by_phase": by_phase,
+        "providers_by_model": providers_by_model,
     }
 
 

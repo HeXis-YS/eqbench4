@@ -46,8 +46,9 @@ model_creds:
         - z-ai/fp8
       allow_fallbacks: false
 
-  # US judge #1: Together endpoint
-  # (blocks modal/nvfp4; OpenRouter reports quantization=unknown)
+  # US judge #1: Together endpoint (pins a single provider to avoid routing drift
+  # between Together and Modal; OpenRouter reports quantization=unknown and Together
+  # may serve Thinking Machines' official Inkling-NVFP4 checkpoint)
   thinkingmachines/inkling:
     api_key: ${OPENROUTER_API_KEY}
     base_url: https://openrouter.ai/api/v1/chat/completions

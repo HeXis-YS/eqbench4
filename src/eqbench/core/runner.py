@@ -107,10 +107,11 @@ def update_run_api_costs(
     results_manager: ResultsManager,
     run_id: str,
 ) -> dict[str, Any]:
-    """Recompute run-level API costs and store them in __meta__."""
+    """Recompute run-level API costs and observed provider summary and store in __meta__."""
     api_costs = compute_run_api_costs(results_manager, run_id)
     run_meta = results_manager.get_run_meta(run_id) or {"run_id": run_id}
     run_meta["api_costs"] = api_costs
+    run_meta["observed_providers"] = api_costs.get("providers_by_model", {})
     results_manager.save_run_meta(run_id, run_meta)
     return api_costs
 
@@ -448,6 +449,27 @@ def run_evaluation(config: EvalConfig) -> dict[str, Any]:
     if config.redo_judging:
         return _run_redo_judging(config, results_manager)
 
+    # Collect configured model endpoint & provider routing metadata (no secrets)
+    configured_endpoints: dict[str, dict[str, Any]] = {}
+    for mcfg in [
+        config.evaluated_model,
+        *config.persona_models,
+        *config.judges,
+        *config.pairwise_judges,
+    ]:
+        configured_endpoints[mcfg.model] = {
+            "base_url": mcfg.base_url,
+            "backend": mcfg.backend,
+            "provider_lock": dict(mcfg.provider) if mcfg.provider else None,
+        }
+    if config.summary_model and config.summary_model in config.model_creds:
+        screds = config.model_creds[config.summary_model]
+        configured_endpoints[config.summary_model] = {
+            "base_url": screds.base_url,
+            "backend": screds.backend,
+            "provider_lock": dict(screds.provider) if screds.provider else None,
+        }
+
     # Save run metadata
     run_meta = {
         "run_id": config.run_id,
@@ -456,7 +478,10 @@ def run_evaluation(config: EvalConfig) -> dict[str, Any]:
         "persona_model_ensemble_mode": config.persona_model_ensemble_mode,
         "evaluated_model": config.evaluated_model.model,
         "judge_models": [j.model for j in config.judges],
+        "pairwise_judges": [j.model for j in config.pairwise_judges],
+        "summary_model": config.summary_model,
         "judge_model_ensemble_mode": config.judge_model_ensemble_mode,
+        "configured_endpoints": configured_endpoints,
         "num_turns": config.num_turns,
         "max_scenarios": config.max_scenarios,
         "convos_per_scenario": config.convos_per_scenario,
@@ -518,6 +543,7 @@ def run_evaluation(config: EvalConfig) -> dict[str, Any]:
     run_meta["completed_at"] = datetime.now(timezone.utc).isoformat()
     run_meta["total_conversations"] = results_manager.count_completed(config.run_id)
     run_meta["api_costs"] = compute_run_api_costs(results_manager, config.run_id)
+    run_meta["observed_providers"] = run_meta["api_costs"].get("providers_by_model", {})
     results_manager.save_run_meta(config.run_id, run_meta)
 
     logger.info(f"Generation complete. {completed} succeeded, {errors} failed.")

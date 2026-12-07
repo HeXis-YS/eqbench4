@@ -545,6 +545,21 @@ def main() -> int:
             else:
                 judge_configs = list(config.judges)
 
+            # Persist effective pairwise judges & endpoint locks into run __meta__
+            if judge_configs:
+                rm_for_meta = ResultsManager(config.output_path)
+                run_meta = rm_for_meta.get_run_meta(config.run_id) or {"run_id": config.run_id}
+                run_meta["pairwise_judges"] = [j.model for j in judge_configs]
+                configured_eps = dict(run_meta.get("configured_endpoints") or {})
+                for j in judge_configs:
+                    configured_eps[j.model] = {
+                        "base_url": j.base_url,
+                        "backend": j.backend,
+                        "provider_lock": dict(j.provider) if j.provider else None,
+                    }
+                run_meta["configured_endpoints"] = configured_eps
+                rm_for_meta.save_run_meta(config.run_id, run_meta)
+
             # Use evaluated model for ELO
             test_model = config.evaluated_model.model
 

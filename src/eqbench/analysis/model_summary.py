@@ -872,12 +872,26 @@ def generate_summary_for_run(
     final, result3 = stage3_call
 
     costs = [result.cost_usd for result in (result1, result2, result3)]
+    observed_providers = sorted(
+        {result.provider for result in (result1, result2, result3) if result.provider}
+    )
+    observed_fingerprints = sorted(
+        {
+            result.system_fingerprint
+            for result in (result1, result2, result3)
+            if result.system_fingerprint
+        }
+    )
     final.update(
         {
             "schema_version": SCHEMA_VERSION,
             "model": model_id,
             "display": display,
             "summary_model": summary_cfg.model,
+            "summary_base_url": summary_cfg.base_url,
+            "summary_provider_lock": dict(summary_cfg.provider) if summary_cfg.provider else None,
+            "summary_providers": observed_providers,
+            "summary_system_fingerprints": observed_fingerprints,
             "summary_pipeline": SUMMARY_PIPELINE,
             "evidence_signature": run_signature(run_block),
             "num_evidence_transcripts": sum(len(batch) for batch in digest_batches),
@@ -1008,6 +1022,14 @@ def repair_summary_for_run(
             repaired["repaired_fields"] = sorted(
                 set(existing_entry.get("repaired_fields") or []) | set(missing_fields)
             )
+            merged_providers = set(existing_entry.get("summary_providers") or [])
+            if result.provider:
+                merged_providers.add(result.provider)
+            repaired["summary_providers"] = sorted(merged_providers)
+            merged_fps = set(existing_entry.get("summary_system_fingerprints") or [])
+            if result.system_fingerprint:
+                merged_fps.add(result.system_fingerprint)
+            repaired["summary_system_fingerprints"] = sorted(merged_fps)
             return repaired
 
         logger.warning(

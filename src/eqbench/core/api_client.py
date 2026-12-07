@@ -346,7 +346,7 @@ def _build_completion_result(
         cost_usd=cost_usd,
         cost_source=cost_source,
         response_id=data.get("id"),
-        provider=data.get("provider"),
+        provider=data.get("provider") or ("Anthropic" if backend == "anthropic" else None),
         system_fingerprint=data.get("system_fingerprint"),
         raw_response=data,
     )
